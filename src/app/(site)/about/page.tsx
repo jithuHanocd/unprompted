@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { JsonLd } from "@/components/JsonLd";
 import { Reveal } from "@/components/Reveal";
+import { SHARE_REPAIR_PATH } from "@/lib/categories";
 import { siteUrl } from "@/lib/format";
 import { MAX_DISCLOSED } from "@/lib/scoring";
 import { SITE } from "@/lib/site";
@@ -170,7 +171,7 @@ export default function AboutPage() {
       </div>
       <p className="mt-4 leading-relaxed text-ink-soft">
         Fixed something lately?{" "}
-        <Link href="/journal/new" className="link text-ink">
+        <Link href={SHARE_REPAIR_PATH} className="link text-ink">
           Share the repair
         </Link>
         : the before, the after, and how you did it.

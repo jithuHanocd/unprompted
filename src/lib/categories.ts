@@ -10,12 +10,15 @@ export const CATEGORIES = [
   { id: "design", label: "Design", blurb: "Logos, type, UI kits and patterns" },
   { id: "music", label: "Music & audio", blurb: "Tracks, stems, samples and scores" },
   { id: "film", label: "Film & video", blurb: "Films, shorts, documentaries and edits" },
-  { id: "crafts", label: "Handicrafts", blurb: "Pottery, weaving, woodwork and handmade goods" },
+  { id: "crafts", label: "Handicrafts", blurb: "Pottery, weaving, woodwork, handmade goods and repairs" },
   { id: "idea", label: "Ideas", blurb: "Concepts, plots, product and business ideas" },
   { id: "other", label: "Other", blurb: "Anything else people make" },
 ] as const;
 
 export type CategoryId = (typeof CATEGORIES)[number]["id"];
+
+// Repairs are shared as handicrafts. `for=repair` makes the share page show tips for posting one.
+export const SHARE_REPAIR_PATH = "/journal/new?category=crafts&for=repair";
 
 export const CATEGORY_IDS = CATEGORIES.map((c) => c.id) as CategoryId[];
 

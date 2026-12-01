@@ -9,7 +9,7 @@ import { GridSkeleton } from "@/components/ListingCard";
 import { Reveal } from "@/components/Reveal";
 import { ScoreCard } from "@/components/Score";
 import { browseHref } from "@/lib/browse";
-import { CATEGORIES } from "@/lib/categories";
+import { CATEGORIES, SHARE_REPAIR_PATH } from "@/lib/categories";
 import { usedCategories } from "@/lib/data";
 import { getCurrentUser } from "@/lib/auth";
 import { featuredFeed, searchFeed } from "@/lib/feed";
@@ -162,9 +162,10 @@ export default function Home({ searchParams }: { searchParams: Promise<HomeFeedP
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
-            <Suspense fallback={null}>
-              <ShareWorkLink label="Share a repair" />
-            </Suspense>
+            {/* Straight to the share page, not Get started: they've already said what they made. */}
+            <Link href={SHARE_REPAIR_PATH} className="btn-ghost px-8 py-4">
+              Share a repair
+            </Link>
             <Link href="/about#mend" className="link self-center px-2 text-sm text-ink">
               Why it matters
             </Link>
@@ -210,11 +211,11 @@ export default function Home({ searchParams }: { searchParams: Promise<HomeFeedP
   );
 }
 
-async function ShareWorkLink({ label = "Share your work" }: { label?: string }) {
+async function ShareWorkLink() {
   const user = await getCurrentUser();
   return (
     <Link href={user ? "/journal/new" : "/start?goal=share"} className="btn-ghost px-8 py-4">
-      {label}
+      Share your work
     </Link>
   );
 }

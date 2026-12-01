@@ -20,7 +20,7 @@ export default function NewPostPage({ searchParams }: Props) {
         Share something you made
       </h1>
       <p className="intro-rise mt-3 max-w-2xl text-lg text-ink-soft" style={{ "--d": "160ms" } as React.CSSProperties}>
-        Not everything has to be for sale. Post an article, a poem, a sketch or a half-finished idea. It gets the same AI
+        Not everything has to be for sale. Post an article, a poem, a sketch, a repair or a half-finished idea. It gets the same AI
         score as a listing, and you&apos;ll see yours before anything is published.
       </p>
       <p className="mt-3 text-ink-soft">
@@ -40,6 +40,8 @@ async function Gate({ searchParams }: Props) {
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
   const category = one(query.category);
   const ai = one(query.ai);
+  // The "Share a repair" links on the home and About pages.
+  const repair = one(query.for) === "repair";
   // Answers from Get started prefill the form.
   const prefill = {
     category: isCategory(category) ? category : undefined,
@@ -48,7 +50,26 @@ async function Gate({ searchParams }: Props) {
   const qs = new URLSearchParams();
   if (prefill.category) qs.set("category", prefill.category);
   if (prefill.ai) qs.set("ai", prefill.ai);
+  if (repair) qs.set("for", "repair");
   const user = await requireUser(qs.size ? `/journal/new?${qs}` : "/journal/new", { newcomers: true });
   if (!user.verified) return <ConfirmEmailCard email={user.email ?? ""} doing="share your work" />;
-  return <DraftWorkspace userId={user.id} kind="post"><PostForm defaultCategory={prefill.category} defaultAi={prefill.ai} /></DraftWorkspace>;
+  return (
+    <>
+      {repair && <RepairTips />}
+      <DraftWorkspace userId={user.id} kind="post"><PostForm defaultCategory={prefill.category} defaultAi={prefill.ai} /></DraftWorkspace>
+    </>
+  );
+}
+
+function RepairTips() {
+  return (
+    <div className="intro-rise mb-6 border border-line p-6">
+      <p className="eyebrow">Sharing a repair</p>
+      <p className="mt-2 max-w-3xl leading-relaxed text-ink-soft">
+        Use a photo of the finished repair as the cover image, and say in the post what was broken and how you fixed it.
+        Attach photos from before and during the work as evidence. We&apos;ve picked Handicrafts for you; change it if
+        the repair fits better somewhere else.
+      </p>
+    </div>
+  );
 }

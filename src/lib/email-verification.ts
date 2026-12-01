@@ -21,12 +21,21 @@ export async function sendVerificationEmail(user: { id: number; name: string; em
     userId: user.id,
     expiresAt: sql`now() + make_interval(hours => ${LINK_HOURS})`,
   });
-  const link = `${siteUrl()}/api/auth/verify-email?token=${token}`;
+  const origin = siteUrl();
+  const link = `${origin}/api/auth/verify-email?token=${token}`;
+  const logoUrl = escapeHtml(`${origin}/icons/192.png`);
   return sendEmail({
     to: user.email,
     subject: "Confirm your email for Unprompters",
     text: `Hi ${user.name},\n\nConfirm this is your email address, so you can share work, comment and ask creators questions:\n\n${link}\n\nThe link works for ${LINK_HOURS} hours. If you didn't sign up for Unprompters, you can ignore this email.\n\nUnprompters`,
-    html: `<p>Hi ${escapeHtml(user.name)},</p><p>Confirm this is your email address, so you can share work, comment and ask creators questions:</p><p><a href="${link}">Confirm my email</a></p><p>The link works for ${LINK_HOURS} hours. If you didn't sign up for Unprompters, you can ignore this email.</p><p>Unprompters</p>`,
+    html: `<p style="margin:0 0 24px;font:600 16px Arial,sans-serif;color:#111111;">
+      <img src="${logoUrl}" width="40" height="40" alt="" style="vertical-align:middle;margin-right:10px;">Unprompters
+    </p>
+    <p>Hi ${escapeHtml(user.name)},</p>
+    <p>Confirm this is your email address, so you can share work, comment and ask creators questions:</p>
+    <p><a href="${link}">Confirm my email</a></p>
+    <p>The link works for ${LINK_HOURS} hours. If you didn't sign up for Unprompters, you can ignore this email.</p>
+    <p>Unprompters</p>`,
   });
 }
 

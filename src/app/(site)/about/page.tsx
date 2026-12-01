@@ -19,10 +19,12 @@ export const metadata: Metadata = {
 };
 
 // Section headings rise in as they scroll into view.
-function H2({ children }: { children: React.ReactNode }) {
+function H2({ id, children }: { id?: string; children: React.ReactNode }) {
   return (
     <Reveal className="mt-14">
-      <h2 className="text-3xl font-light">{children}</h2>
+      <h2 id={id} className="scroll-mt-8 text-3xl font-light">
+        {children}
+      </h2>
     </Reveal>
   );
 }
@@ -147,6 +149,31 @@ export default function AboutPage() {
           AI writing check
         </Link>
         .
+      </p>
+
+      <H2 id="mend">Mend it before you replace it</H2>
+      <div className="prose-ink mt-4 leading-relaxed text-ink-soft">
+        <p>
+          Somewhere along the way, replacing things became the default. A shirt tears and we buy another. A knife goes
+          dull, a zip sticks, a watch stops, and out it goes.
+        </p>
+        <p>
+          Most of it can be fixed. A hole can be patched or darned. A knife can be sharpened. A stiff hinge or a noisy
+          chain often needs nothing more than a drop of oil. A watch can be serviced and keep running for decades. Shoes
+          can be resoled, a chair reglued, a scooter or a car kept on the road for years longer than the advert suggests.
+        </p>
+        <p>
+          We care about this for the same reason we care about human work. Mending is making: it takes hands, patience
+          and some skill, and the thing you fixed carries the marks of it. A patched pair of jeans or a restored bicycle
+          belongs here as much as a painting does.
+        </p>
+      </div>
+      <p className="mt-4 leading-relaxed text-ink-soft">
+        Fixed something lately?{" "}
+        <Link href="/journal/new" className="link text-ink">
+          Share the repair
+        </Link>
+        : the before, the after, and how you did it.
       </p>
 
       <H2>Who runs it</H2>

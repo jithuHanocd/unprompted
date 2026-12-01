@@ -150,6 +150,28 @@ export default function Home({ searchParams }: { searchParams: Promise<HomeFeedP
         </Suspense>
       </section>
 
+      {/* Repairing what you own is human work too, and something we want to encourage. */}
+      <section className="mx-auto max-w-7xl px-4 pt-24 sm:px-8">
+        <Reveal className="flex flex-wrap items-center justify-between gap-6 border border-line p-8 sm:p-10">
+          <div>
+            <p className="eyebrow">Mend, don&apos;t replace</p>
+            <h2 className="mt-2 text-3xl font-light">Fix it before you throw it out.</h2>
+            <p className="mt-2 max-w-2xl leading-relaxed text-ink-soft">
+              Clothes can be patched, knives sharpened, watches serviced, bikes and cars kept running for years. A repair
+              is human work too, so share yours: the before, the after and how you did it.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <Suspense fallback={null}>
+              <ShareWorkLink label="Share a repair" />
+            </Suspense>
+            <Link href="/about#mend" className="link self-center px-2 text-sm text-ink">
+              Why it matters
+            </Link>
+          </div>
+        </Reveal>
+      </section>
+
       <section className="mx-auto max-w-7xl px-4 pt-24 sm:px-8">
         <Reveal className="grid gap-12 bg-ink p-10 text-white sm:p-16 lg:grid-cols-[1.2fr_1fr]">
           <div>
@@ -188,11 +210,11 @@ export default function Home({ searchParams }: { searchParams: Promise<HomeFeedP
   );
 }
 
-async function ShareWorkLink() {
+async function ShareWorkLink({ label = "Share your work" }: { label?: string }) {
   const user = await getCurrentUser();
   return (
     <Link href={user ? "/journal/new" : "/start?goal=share"} className="btn-ghost px-8 py-4">
-      Share your work
+      {label}
     </Link>
   );
 }

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { removeFounding, resolveFlag, reviewListing, reviewPost, unfeatureWork } from "@/app/actions/admin";
+import { AdminProgress } from "@/components/AdminProgress";
 import { CountUp } from "@/components/CountUp";
 import { FeatureForm, FoundingForm } from "@/components/CurationForms";
 import { Reveal } from "@/components/Reveal";
@@ -37,6 +38,9 @@ export default function AdminPage() {
         someone reports them.
         Look at the evidence, not just the number.
       </p>
+      <Suspense fallback={<div className="card mt-10 h-72 animate-pulse" />}>
+        <AdminProgress />
+      </Suspense>
       <Suspense fallback={<div className="card mt-8 h-64 animate-pulse" />}>
         <Queue />
       </Suspense>

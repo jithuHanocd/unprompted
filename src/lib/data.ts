@@ -9,6 +9,23 @@ import { TIER_INFO, type Tier } from "./scoring";
 
 const { listings, posts, users, orders, payments, flags, inquiries } = schema;
 
+/** Members whose name or @handle contains the search, exact handle first. Deleted accounts and (when hidden) demo accounts are left out. */
+export function searchMembers(query: string, limit = 6) {
+  const term = query.replace(/^@/, "").trim();
+  if (!term) return Promise.resolve([]);
+  const pattern = `%${term.replace(/[\\%_]/g, "\\$&")}%`;
+  return db
+    .select({ id: users.id, handle: users.handle, name: users.name, bio: users.bio, avatarFile: users.avatarFile })
+    .from(users)
+    .where(and(
+      isNull(users.deletedAt),
+      hideDemo() ? sql`(${users.email} is null or ${users.email} not like '%@unprompted.test')` : undefined,
+      or(ilike(users.name, pattern), ilike(users.handle, pattern)),
+    ))
+    .orderBy(sql`${users.handle} = ${term.toLowerCase()} desc`, sql`${users.handle} ilike ${`${term.replace(/[\\%_]/g, "\\$&")}%`} desc`, users.name, users.id)
+    .limit(limit);
+}
+
 // Listings anyone can see. "in_review" and "removed" are owner/admin only.
 const PUBLIC_STATUSES = ["published", "sold"] as const;
 

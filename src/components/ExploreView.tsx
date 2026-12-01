@@ -169,7 +169,7 @@ export function ExploreView({
               name="q"
               type="search"
               defaultValue={fields.q}
-              placeholder="Search work and creators"
+              placeholder={market ? "Search work and creators" : "Search work, people or @handle"}
               className="field pl-10"
               aria-label="Search"
               enterKeyHint="search"

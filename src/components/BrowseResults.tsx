@@ -12,7 +12,8 @@ import { ShowMore } from "@/components/ShowMore";
 import { getCurrentUser } from "@/lib/auth";
 import { browseHref, browseQueryHref, categoryHeading, type BrowsePage } from "@/lib/browse";
 import { CATEGORY_IDS, isCategory, STAGE_WEIGHTS, type CategoryId } from "@/lib/categories";
-import { searchListings, usedCategories } from "@/lib/data";
+import { searchListings, searchMembers, usedCategories } from "@/lib/data";
+import { Avatar } from "@/components/Avatar";
 import type { FeedItem } from "@/lib/feed";
 import { searchFeed } from "@/lib/feed";
 import { plural, siteUrl } from "@/lib/format";
@@ -102,16 +103,19 @@ export async function ExploreResults({ searchParams, category }: { searchParams:
   const show: Show = isShow(showRaw) ? showRaw : "all";
 
   const shown = batches(params.more);
-  const [found, available, indexable] = await Promise.all([
+  const [found, available, indexable, people] = await Promise.all([
     searchFeed({ q, categories, maxAi, sort, verified, show, limit: shown * BATCH + 1 }),
     usedCategories("explore"),
     category ? craftPageIndexable("explore", category) : false,
+    // People only on the first batch; "Show more" is for work.
+    q && shown === 1 ? searchMembers(q) : [],
   ]);
   const { items, more } = firstBatches(found, shown * BATCH);
 
   return (
     <ExploreView category={category} available={available} filters={{ categories }} fields={{ q, maxAi: maxAi?.toString() ?? "", sort, verified, show }}>
       {category && indexable && <CraftJsonLd page="explore" category={category} items={items} />}
+      {people.length > 0 && <PeopleResults people={people} />}
       {/* The empty state below says it when nothing matches. */}
       {items.length > 0 && <p className="mb-4 text-sm text-muted">{more ? `Showing the first ${items.length} works` : plural(items.length, "work")}</p>}
       {items.length > 0 ? (
@@ -189,6 +193,31 @@ export async function MarketplaceResults({ searchParams, category }: { searchPar
       )}
       {category && <HowCraftIsScored page="marketplace" category={category} />}
     </ExploreView>
+  );
+}
+
+// Members matching the search, above the work. Each card goes to their profile.
+function PeopleResults({ people }: { people: Awaited<ReturnType<typeof searchMembers>> }) {
+  return (
+    <section aria-labelledby="people-heading" className="mb-10">
+      <h2 id="people-heading" className="mb-3 text-sm text-muted">People</h2>
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {people.map((p) => (
+          <li key={p.id}>
+            <Link
+              href={`/u/${p.handle}`}
+              className="card flex items-center gap-3 p-3 transition-[border-color,scale] duration-150 ease-out hover:border-ink active:scale-[0.98]"
+            >
+              <Avatar name={p.name} file={p.avatarFile} className="h-11 w-11 shrink-0 text-base" />
+              <span className="min-w-0">
+                <span className="block truncate font-medium text-ink">{p.name}</span>
+                <span className="block truncate text-sm text-muted">@{p.handle}{p.bio ? ` · ${p.bio}` : ""}</span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

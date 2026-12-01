@@ -352,7 +352,40 @@ input[type="file"]:active::file-selector-button {
   animation: bar-fill 0.9s cubic-bezier(0.22, 1, 0.36, 1) var(--d, 0ms) both;
 }
 
+/* The page-loading thumbprint (LoadingMark.tsx). It waits 200ms, so quick
+   loads show nothing, then each line traces in turn (staggered by --i), holds,
+   fades and starts again. */
+@keyframes mark-trace {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 1;
+  }
+  38% {
+    stroke-dashoffset: 0;
+  }
+  72% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  88%,
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+.loading-mark {
+  animation: fade 0.3s ease-out 200ms both;
+}
+.loading-mark path {
+  stroke-dasharray: 1;
+  animation: mark-trace 2.4s cubic-bezier(0.65, 0, 0.35, 1) calc(200ms + var(--i, 0) * 110ms) infinite both;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  /* Still waits, then simply appears. */
+  .loading-mark path {
+    animation: none;
+  }
   .bar-grow,
   .bar-fill {
     animation: none;

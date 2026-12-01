@@ -117,8 +117,18 @@ export async function ExploreResults({ searchParams, category }: { searchParams:
       {category && indexable && <CraftJsonLd page="explore" category={category} items={items} />}
       {people.length > 0 && <PeopleResults people={people} />}
       {/* The empty state below says it when nothing matches. */}
-      {items.length > 0 && <p className="mb-4 text-sm text-muted">{more ? `Showing the first ${items.length} works` : plural(items.length, "work")}</p>}
-      {items.length > 0 ? (
+      {items.length > 0 && (
+        <p className="mb-4 text-sm text-muted">
+          {people.length > 0 && <span className="mr-2 font-medium text-ink-soft">Work</span>}
+          {more ? `Showing the first ${items.length} works` : plural(items.length, "work")}
+        </p>
+      )}
+      {items.length === 0 && people.length > 0 ? (
+        // Someone matched by name: a quiet note, not a big "nothing here" box under them.
+        <p className="border-t border-line pt-5 text-sm text-ink-soft">
+          No work matches &ldquo;{q}&rdquo;. Open a profile to see what they&apos;ve shared.
+        </p>
+      ) : items.length > 0 ? (
         <>
           <FeedGrid items={items} reveal />
           {more && <ShowMore href={moreHref("explore", categories, params, shown)} />}
@@ -199,19 +209,25 @@ export async function MarketplaceResults({ searchParams, category }: { searchPar
 // Members matching the search, above the work. Each card goes to their profile.
 function PeopleResults({ people }: { people: Awaited<ReturnType<typeof searchMembers>> }) {
   return (
-    <section aria-labelledby="people-heading" className="mb-10">
-      <h2 id="people-heading" className="mb-3 text-sm text-muted">People</h2>
+    <section aria-labelledby="people-heading" className="mb-8">
+      <h2 id="people-heading" className="mb-3 text-sm font-medium text-ink-soft">
+        People <span className="font-normal text-muted">· {people.length}</span>
+      </h2>
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {people.map((p) => (
-          <li key={p.id}>
+        {people.map((p, i) => (
+          <li key={p.id} className="intro-rise" style={{ "--d": `${i * 50}ms` } as React.CSSProperties}>
             <Link
               href={`/u/${p.handle}`}
-              className="card flex items-center gap-3 p-3 transition-[border-color,scale] duration-150 ease-out hover:border-ink active:scale-[0.98]"
+              className="group flex items-center gap-4 rounded-2xl border border-line bg-paper p-4 transition-[border-color,background-color,scale] duration-150 ease-out hover:border-ink active:scale-[0.98]"
             >
-              <Avatar name={p.name} file={p.avatarFile} className="h-11 w-11 shrink-0 text-base" />
-              <span className="min-w-0">
+              <Avatar name={p.name} file={p.avatarFile} className="h-14 w-14 shrink-0 text-lg" />
+              <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium text-ink">{p.name}</span>
-                <span className="block truncate text-sm text-muted">@{p.handle}{p.bio ? ` · ${p.bio}` : ""}</span>
+                <span className="block truncate text-sm text-muted">@{p.handle}</span>
+                {p.bio && <span className="mt-1 line-clamp-1 text-sm text-ink-soft">{p.bio}</span>}
+              </span>
+              <span className="shrink-0 rounded-full border border-line px-3 py-1 text-xs font-medium text-ink-soft transition-colors group-hover:border-ink group-hover:text-ink">
+                View
               </span>
             </Link>
           </li>

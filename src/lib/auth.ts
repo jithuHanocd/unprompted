@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { forbidden, redirect } from "next/navigation";
 import { cache } from "react";
 import { db, schema } from "./db";
 import { devAccountsEnabled } from "./dev-accounts";
@@ -89,8 +89,9 @@ export async function requireUser(next: string, { newcomers = false }: { newcome
   return user;
 }
 
+/** The signed-in admin. Visitors who aren't signed in go to log in; members who aren't admins get the 403 page. */
 export async function requireAdmin(next = "/admin") {
   const user = await requireUser(next);
-  if (user.role !== "admin") redirect("/");
+  if (user.role !== "admin") forbidden();
   return user;
 }

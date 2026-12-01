@@ -1,14 +1,23 @@
 import Link from "next/link";
+import { StatusMessage } from "@/components/StatusMessage";
 
 export function NotFoundMessage() {
   return (
-    <div className="mx-auto max-w-xl px-4 py-28 text-center sm:px-6">
-      <p className="eyebrow">404</p>
-      <h1 className="mt-3 text-5xl font-light">Nothing here.</h1>
-      <p className="mt-4 text-lg text-ink-soft">This page doesn&apos;t exist, or it was taken down.</p>
-      <Link href="/explore" className="btn-primary mt-10">
-        Explore the work
-      </Link>
-    </div>
+    <StatusMessage
+      eyebrow="404"
+      title="Nothing here."
+      actions={
+        <>
+          <Link href="/explore" className="btn-primary">
+            Explore the work
+          </Link>
+          <Link href="/" className="btn-ghost">
+            Go to the home page
+          </Link>
+        </>
+      }
+    >
+      This page doesn&apos;t exist, or it was taken down. If you typed the address, check it for a typo.
+    </StatusMessage>
   );
 }

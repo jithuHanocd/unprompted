@@ -50,6 +50,8 @@ const nextConfig: NextConfig = {
     }));
   },
   experimental: {
+    // Lets pages call forbidden() to show the 403 page (src/app/forbidden.tsx).
+    authInterrupts: true,
     serverActions: {
       // Listings can include an image of up to 4 MB; Vercel caps requests at 4.5 MB.
       bodySizeLimit: "4.5mb",

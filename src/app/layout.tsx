@@ -6,6 +6,7 @@ import "./globals.css";
 import { GoogleAnalytics } from "@/components/GoogleAnalytics";
 import { PostHogAnalytics } from "@/components/PostHogAnalytics";
 import { ga4MeasurementId } from "@/lib/analytics";
+import { appleSplashStartupImages } from "@/lib/apple-splash";
 import { ga4RunsInThisEnvironment, ga4TracksVisitor } from "@/lib/analytics-audience";
 import { getCurrentUser } from "@/lib/auth";
 import { siteUrl } from "@/lib/format";
@@ -24,8 +25,9 @@ export const metadata: Metadata = {
   },
   twitter: { card: "summary_large_image" },
   applicationName: "Unprompters",
-  // iOS home-screen install: open full screen with a white status bar and a short title.
-  appleWebApp: { capable: true, title: "Unprompters", statusBarStyle: "default" },
+  // iOS home-screen install: open full screen with a white status bar and a short title,
+  // and launch on a white screen with the thumbprint instead of a blank one.
+  appleWebApp: { capable: true, title: "Unprompters", statusBarStyle: "default", startupImage: appleSplashStartupImages },
   formatDetection: { telephone: false },
 };
 

@@ -381,7 +381,63 @@ input[type="file"]:active::file-selector-button {
   animation: mark-trace 2.4s cubic-bezier(0.65, 0, 0.35, 1) calc(200ms + var(--i, 0) * 110ms) infinite both;
 }
 
+/* The thumbprint on the error pages (StatusMark.tsx): lines trace in once, in
+   --i order; the 403 print then shakes its head; offline ridges keep dropping
+   out. global-error.tsx carries its own copy of .status-line. */
+@keyframes status-line {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+}
+@keyframes status-shake {
+  20%,
+  60% {
+    translate: -5px 0;
+  }
+  40%,
+  80% {
+    translate: 5px 0;
+  }
+}
+@keyframes status-drop {
+  0%,
+  35%,
+  100% {
+    opacity: 1;
+  }
+  55%,
+  80% {
+    opacity: 0.12;
+  }
+}
+.status-line {
+  stroke-dasharray: 1;
+  animation: status-line 0.8s cubic-bezier(0.65, 0, 0.35, 1) calc(var(--i, 0) * 90ms) both;
+}
+.status-fade {
+  animation: fade 1s ease-out both;
+}
+.status-shake {
+  animation: status-shake 0.45s ease-in-out 1.3s;
+}
+.status-drop {
+  animation: status-drop 3.2s ease-in-out calc(var(--i, 0) * 260ms) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .status-line,
+  .status-fade,
+  .status-shake,
+  .status-drop {
+    animation: none;
+  }
+  .status-drop {
+    opacity: 0.25;
+  }
   /* Still waits, then simply appears. */
   .loading-mark path {
     animation: none;

@@ -5,8 +5,9 @@ import { StatusMessage } from "@/components/StatusMessage";
 export function ForbiddenMessage() {
   return (
     <StatusMessage
-      eyebrow="403"
-      title="This page isn't open to you."
+      mark="refused"
+      eyebrow="403 · No access"
+      title="Wrong thumb."
       actions={
         <>
           <Link href="/explore" className="btn-primary">
@@ -18,8 +19,8 @@ export function ForbiddenMessage() {
         </>
       }
     >
-      Your account doesn&apos;t have access to it. If you think it should,{" "}
-      <Link href="/contact" className="underline underline-offset-4">
+      It&apos;s a perfectly good thumb, but your account doesn&apos;t have access to this page. If you think it should,{" "}
+      <Link href="/contact" className="link text-ink">
         contact us
       </Link>
       .

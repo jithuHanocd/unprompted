@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, count, desc, eq, inArray, isNull, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { usesCashfree } from "./checkout";
 import { STOCK_LEFT } from "./data";
 import { db, schema } from "./db";
@@ -125,16 +125,43 @@ export async function inCart(listingId: number, buyerId: number) {
   return row?.quantity ?? 0;
 }
 
-/** The orders a buyer placed with one cart, for the page they land on. */
-export async function getPlacedCart(cartId: number, buyerId: number) {
-  return db
-    .select({ id: orders.id, quantity: orders.quantity, slug: listings.slug, title: listings.title, sellerName: users.name })
+/**
+ * Carts a buyer has paid for and is still following: the seller hasn't checked the payment,
+ * something hasn't arrived, or it all finished in the last two weeks. Newest first.
+ */
+export async function getOrderedCarts(buyerId: number) {
+  const following = db
+    .select({ id: orders.cartId })
+    .from(orders)
+    .innerJoin(listings, eq(listings.id, orders.listingId))
+    .where(and(
+      eq(orders.buyerId, buyerId),
+      isNotNull(orders.cartId),
+      or(
+        eq(orders.status, "pending"),
+        and(eq(orders.status, "paid"), eq(listings.license, "physical"), isNull(orders.deliveredAt)),
+        and(eq(orders.status, "paid"), sql`coalesce(${orders.deliveredAt}, ${orders.paidAt}) > now() - interval '14 days'`),
+      ),
+    ));
+  const rows = await db
+    .select({
+      id: orders.id, cartId: sql<number>`${orders.cartId}`, quantity: orders.quantity, status: orders.status, amountCents: orders.amountCents, currency: orders.currency,
+      createdAt: orders.createdAt, paidAt: orders.paidAt, shippedAt: orders.shippedAt, deliveredAt: orders.deliveredAt, courier: orders.courier, trackingNumber: orders.trackingNumber,
+      slug: listings.slug, title: listings.title, category: listings.category, coverFile: listings.coverFile, coverTheme: listings.coverTheme, coverPattern: listings.coverPattern,
+      physical: sql<boolean>`${listings.license} = 'physical'`, sellerName: users.name, sellerHandle: users.handle,
+    })
     .from(orders)
     .innerJoin(listings, eq(listings.id, orders.listingId))
     .innerJoin(users, eq(users.id, listings.creatorId))
-    .where(and(eq(orders.cartId, cartId), eq(orders.buyerId, buyerId), inArray(orders.status, ["pending", "paid"])))
-    .orderBy(asc(orders.id));
+    .where(and(eq(orders.buyerId, buyerId), inArray(orders.status, ["pending", "paid"]), inArray(orders.cartId, following)))
+    .orderBy(desc(orders.cartId), asc(orders.id));
+
+  const groups = new Map<number, typeof rows>();
+  for (const row of rows) groups.set(row.cartId, [...(groups.get(row.cartId) ?? []), row]);
+  return [...groups.values()].map((items) => ({ id: items[0].cartId, sellerName: items[0].sellerName, sellerHandle: items[0].sellerHandle, items }));
 }
+
+export type OrderedCart = Awaited<ReturnType<typeof getOrderedCarts>>[number];
 
 /**
  * Records that a buyer says they've paid. Null if that order already stands: a declined buyer can

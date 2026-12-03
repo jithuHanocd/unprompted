@@ -43,3 +43,21 @@ export function orderTimeline(order: TrackedOrder): TimelineStep[] {
   // Handed over in person: there was no parcel to ship.
   return delivered && !order.shippedAt ? steps.filter((step) => step.label !== "Shipped") : steps;
 }
+
+/**
+ * One timeline for a cart, since its seller confirms it and ships it as one parcel. It's
+ * delivered once everything in the parcel has arrived. With nothing to post, it ends at the payment.
+ */
+export function cartTimeline(items: (TrackedOrder & { physical: boolean })[]): TimelineStep[] {
+  const parcel = items.filter((item) => item.physical);
+  const arrived = parcel.map((item) => item.deliveredAt);
+  const steps = orderTimeline({
+    status: items.every((item) => item.status === "paid") ? "paid" : "pending",
+    amountCents: items.reduce((n, item) => n + item.amountCents, 0),
+    createdAt: new Date(Math.min(...items.map((item) => item.createdAt.getTime()))),
+    paidAt: items.find((item) => item.paidAt)?.paidAt ?? null,
+    shippedAt: parcel.find((item) => item.shippedAt)?.shippedAt ?? null,
+    deliveredAt: arrived.length && arrived.every(Boolean) ? new Date(Math.max(...arrived.map((at) => at!.getTime()))) : null,
+  });
+  return parcel.length ? steps : steps.slice(0, 2);
+}

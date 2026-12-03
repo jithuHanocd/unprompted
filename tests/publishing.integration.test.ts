@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, isNotNull } from "drizzle-orm";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import sharp from "sharp";
 import { draftFormData } from "@/lib/drafts";
@@ -36,8 +36,9 @@ import { createPost, updatePost } from "@/app/actions/posts";
 import { buyListing, claimPayment, createListing, enquireOnWhatsapp, markDelivered, reviewOrder, shipOrder, updateListing, updateStock, withdrawListing } from "@/app/actions/listings";
 import { addToCart, placeCart, setCartQuantity } from "@/app/actions/cart";
 import { reviewProcessEvidence } from "@/app/actions/admin";
-import { cartCount, getCarts, getPlacedCart, inCart } from "@/lib/cart";
+import { cartCount, getCarts, getOrderedCarts, inCart } from "@/lib/cart";
 import { cartSignature } from "@/lib/direct-orders";
+import { cartTimeline } from "@/lib/order-tracking";
 import { getCreator, getDashboard, getMerchOrders, getMerchSales, getOrderStatus, getStock, getTrackedOrders, salesCount, searchListings } from "@/lib/data";
 import { deleteAccount, soldListingCount } from "@/lib/account-deletion";
 import { deleteMyAccount } from "@/app/actions/account";
@@ -524,7 +525,7 @@ describe.skipIf(!configured)("publishing against isolated PostgreSQL", () => {
     session.id = stranger.id;
     await setCartQuantity(cart.id, cup.id, 0);
     expect(await place(cart)).toHaveProperty("message");
-    expect(await getPlacedCart(cart.id, stranger.id)).toEqual([]);
+    expect(await getOrderedCarts(stranger.id)).toEqual([]);
     session.id = buyer.id;
     expect((await mine()).lines).toHaveLength(3);
 
@@ -545,7 +546,7 @@ describe.skipIf(!configured)("publishing against isolated PostgreSQL", () => {
     ]);
     expect(await cartCount(buyer.id)).toBe(1);
     expect((await getStock(cup.id)).left).toBe(1);
-    expect(await getPlacedCart(cart.id, buyer.id)).toHaveLength(3);
+    expect((await getOrderedCarts(buyer.id)).map((c) => [c.id, c.items.length])).toEqual([[cart.id, 3]]);
     expect(await add(cup.slug, 1)).not.toHaveProperty("ok");
 
     // Only its seller decides, for everything at once. Declined, it comes back with the same number and no address.
@@ -561,6 +562,7 @@ describe.skipIf(!configured)("publishing against isolated PostgreSQL", () => {
     session.id = buyer.id;
     const back = await mine();
     expect(back).toMatchObject({ id: cart.id, declined: true });
+    expect(await getOrderedCarts(buyer.id)).toEqual([]);
     cart = back;
 
     // Changing it from the product page changes it there, and something new starts a cart of its own.
@@ -595,6 +597,13 @@ describe.skipIf(!configured)("publishing against isolated PostgreSQL", () => {
     expect(left).toMatchObject([{ listingId: bowl.id, deliveryAddress: expect.stringContaining("Pune") }]);
     await markDelivered(send({ id: String(left[0].id) }));
     expect((await orders(cart.id)).map((o) => [Boolean(o.deliveredAt), o.deliveryAddress])).toEqual([[true, ""], [true, ""], [false, ""]]);
+    // The buyer still sees it, all arrived, for two weeks.
+    const done = (await getOrderedCarts(buyer.id)).find((c) => c.id === cart.id)!;
+    expect(cartTimeline(done.items).at(-1)).toMatchObject({ label: "Delivered", done: true });
+    const longAgo = new Date(Date.now() - 20 * 86_400_000);
+    await db.update(schema.orders).set({ paidAt: longAgo }).where(eq(schema.orders.cartId, cart.id));
+    await db.update(schema.orders).set({ deliveredAt: longAgo }).where(and(eq(schema.orders.cartId, cart.id), isNotNull(schema.orders.deliveredAt)));
+    expect((await getOrderedCarts(buyer.id)).some((c) => c.id === cart.id)).toBe(false);
 
     // A download is bought once. Paying for something by itself takes it out of the cart.
     session.id = buyer.id;

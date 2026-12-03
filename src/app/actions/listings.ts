@@ -525,13 +525,13 @@ export async function reviewOrder(fd: FormData) {
         track({ id: result.buyerId, email: buyer.email, role: buyer.role }, "order_paid", { method: inCart ? "cart" : "payment_link", listing_id: item.id, category: item.category });
       }
       const next = inCart
-        ? `${physical ? "Follow your order" : "Find your purchases"} from your account, and we'll email you when anything ships.`
+        ? physical ? "You can follow your order in your cart, and we'll email you when it ships." : "Everything is unlocked. Find it in your cart."
         : physical ? "You can follow your order on its page, and we'll email you when it ships." : "It's unlocked and ready for you.";
       await notify(
         buyer.email,
         physical || inCart ? `Payment confirmed for ${what}` : `${what} is unlocked`,
         [`The seller confirmed your payment for ${what}. ${next}`],
-        inCart ? "/dashboard" : `/listing/${result.slug}`,
+        inCart ? "/cart" : `/listing/${result.slug}`,
       );
     } else {
       await notify(
@@ -610,7 +610,7 @@ export async function shipOrder(_prev: PaymentState, fd: FormData): Promise<Paym
       `Courier: ${COURIERS[courier].label}${trackingNumber ? `. Tracking number: ${trackingNumber}` : ""}`,
       "Follow your order here, and tell us when it arrives:",
     ],
-    `/listing/${row.slug}`,
+    row.order.cartId ? "/cart" : `/listing/${row.slug}`,
   );
   revalidatePath("/dashboard");
   for (const l of sent) revalidatePath(`/listing/${l.slug}`);
@@ -644,7 +644,7 @@ export async function markDelivered(fd: FormData) {
     bySeller
       ? [`The seller marked ${what} as delivered.`, "If anything hasn't reached you, contact the seller first. If they don't respond, contact us."]
       : [`${user.name} (@${user.handle}) says ${what} has arrived.`],
-    bySeller ? `/listing/${row.slug}` : "/dashboard",
+    bySeller ? (row.order.cartId ? "/cart" : `/listing/${row.slug}`) : "/dashboard",
   );
   revalidatePath("/dashboard");
   for (const l of arrived) revalidatePath(`/listing/${l.slug}`);

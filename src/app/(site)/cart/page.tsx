@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { CartOrder } from "@/components/CartOrder";
 import { CartSeller } from "@/components/CartSeller";
 import { requireUser } from "@/lib/auth";
-import { getCarts, getPlacedCart } from "@/lib/cart";
+import { getCarts, getOrderedCarts } from "@/lib/cart";
 import { cartCode } from "@/lib/direct-orders";
 
 export const metadata: Metadata = { title: "Cart", robots: { index: false } };
@@ -23,30 +24,21 @@ export default function CartPage(props: Props) {
 async function Cart({ searchParams }: Props) {
   const user = await requireUser("/cart");
   const placedId = Number((await searchParams).placed);
-  const [carts, placed] = await Promise.all([getCarts(user.id), Number.isInteger(placedId) && placedId > 0 ? getPlacedCart(placedId, user.id) : []]);
+  const [carts, ordered] = await Promise.all([getCarts(user.id), getOrderedCarts(user.id)]);
+  // Only ever one of their own, so the number in the address can't show anyone else's.
+  const placed = ordered.find((cart) => cart.id === placedId);
 
   return (
     <>
       <h1 className="intro-rise text-4xl font-light">Your cart</h1>
-      {placed.length > 0 && (
-        <div role="status" className="intro-rise mt-6 rounded-xl border border-human/40 bg-card px-4 py-4 text-sm text-ink">
-          <p>
-            <strong>{placed[0].sellerName.split(" ")[0]} has been told.</strong> They&apos;ll check your payment for order {cartCode(placedId)}. You can follow each thing on its own page:
-          </p>
-          <ul className="mt-2 space-y-1">
-            {placed.map((o) => (
-              <li key={o.id}>
-                {o.quantity > 1 && `${o.quantity} × `}
-                <Link href={`/listing/${o.slug}`} className="link">{o.title}</Link>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-2 text-ink-soft">They&apos;re all in <Link href="/dashboard" className="link">your account</Link> too.</p>
-        </div>
+      {placed && (
+        <p role="status" className="intro-rise mt-6 rounded-xl border border-human/40 bg-card px-4 py-4 text-sm text-ink">
+          <strong>{placed.sellerName.split(" ")[0]} has been told.</strong> They&apos;ll check your payment for order {cartCode(placed.id)}. You can follow it below.
+        </p>
       )}
       {carts.length === 0 ? (
-        <p className="mt-6 text-ink-soft">
-          {placed.length ? "Nothing else in your cart." : "Nothing here yet."}{" "}
+        <p className="intro-rise mt-6 text-ink-soft">
+          {ordered.length ? "Nothing waiting to be paid for." : "Nothing here yet."}{" "}
           <Link href="/marketplace" className="link font-semibold text-ink">See what&apos;s for sale</Link>
         </p>
       ) : (
@@ -76,6 +68,21 @@ async function Cart({ searchParams }: Props) {
             ))}
           </div>
         </>
+      )}
+      {ordered.length > 0 && (
+        <section aria-labelledby="ordered" className="mt-16">
+          <h2 id="ordered" className="intro-rise text-2xl font-normal" style={{ "--d": "120ms" } as React.CSSProperties}>Ordered</h2>
+          <p className="intro-rise mt-2 text-sm text-ink-soft" style={{ "--d": "160ms" } as React.CSSProperties}>
+            Orders stay here until two weeks after they&apos;re done. Everything is in <Link href="/dashboard" className="link">your account</Link> too.
+          </p>
+          <div className="mt-6 space-y-6">
+            {ordered.map((cart, i) => (
+              <div key={cart.id} className="intro-rise" style={{ "--d": `${200 + i * 100}ms` } as React.CSSProperties}>
+                <CartOrder cart={cart} />
+              </div>
+            ))}
+          </div>
+        </section>
       )}
     </>
   );

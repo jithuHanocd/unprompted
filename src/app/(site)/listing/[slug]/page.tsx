@@ -32,7 +32,7 @@ import { formatDate, formatPrice, plural, siteUrl } from "@/lib/format";
 import { codeOf, MAX_QUANTITY, orderCode } from "@/lib/direct-orders";
 import { OrderTimeline } from "@/components/OrderTimeline";
 import { DirectPayment } from "@/components/DirectPayment";
-import { WhatsappEnquiry } from "@/components/WhatsappEnquiry";
+import { EnquireOrAddToCart, WhatsappEnquiry } from "@/components/WhatsappEnquiry";
 import { EVIDENCE_KINDS, TIER_INFO, type Tier } from "@/lib/scoring";
 import { aiInvolvement, breadcrumbs, fileUrl } from "@/lib/structured-data";
 
@@ -111,11 +111,15 @@ async function ListingView({ params, searchParams }: Props) {
       {tracked.map((order) => <OrderTimeline key={order.id} order={order} code={codeOf({ ...order, listingId: listing.id, buyerId: user!.id })} sellerName={creator.name.split(" ")[0]} />)}
     </div>
   );
-  const cartQuantity = user && !isOwner && fitsCart(listing) ? await inCart(listing.id, user.id) : null;
+  const cartQuantity = user && !isOwner && fitsCart(listing, creator.onWhatsapp) ? await inCart(listing.id, user.id) : null;
   const loginHref = user ? undefined : `/login?next=${encodeURIComponent(`/listing/${listing.slug}`)}`;
   const enquire = (merch: boolean) =>
     creator.onWhatsapp ? (
-      <WhatsappEnquiry slug={listing.slug} creatorName={creator.name} main requested={next?.status === "requested"} loginHref={loginHref} quantity={physical ? "ask" : 1} max={max} />
+      cartQuantity !== null ? (
+        <EnquireOrAddToCart slug={listing.slug} creatorName={creator.name} requested={next?.status === "requested"} physical={physical} max={max} inCart={cartQuantity} />
+      ) : (
+        <WhatsappEnquiry slug={listing.slug} creatorName={creator.name} main requested={next?.status === "requested"} loginHref={loginHref} quantity={physical ? "ask" : 1} max={max} />
+      )
     ) : (
       <EnquireToBuy title={listing.title} creatorName={creator.name} merch={merch} />
     );

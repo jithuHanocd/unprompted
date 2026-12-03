@@ -8,6 +8,7 @@ import { formatPrice } from "@/lib/format";
 import { Cover } from "./Cover";
 import { DeliveryFields, PaidStep, PayStep } from "./DirectPayment";
 import { keepFields } from "./keepFields";
+import { WhatsappEnquiry } from "./WhatsappEnquiry";
 
 export type CartSellerLine = {
   listingId: number;
@@ -27,12 +28,15 @@ export type CartSellerLine = {
 };
 
 /** Everything in the cart from one seller, with one total and one payment to them. */
-export function CartSeller({ id, declined, sellerName, sellerHandle, payTo, lines, buyerName }: {
+export function CartSeller({ id, declined, requested, onWhatsapp, sellerName, sellerHandle, payTo, lines, buyerName }: {
   id: number;
   declined: boolean;
+  /** Sent to the seller on WhatsApp, and not changed since. */
+  requested: boolean;
+  onWhatsapp: boolean;
   sellerName: string;
   sellerHandle: string;
-  /** Null when nothing here can be bought right now. */
+  /** The seller's UPI, or null when it's all agreed on WhatsApp. */
   payTo: string | null;
   lines: CartSellerLine[];
   buyerName: string;
@@ -52,6 +56,7 @@ export function CartSeller({ id, declined, sellerName, sellerHandle, payTo, line
   const physical = ready.some((l) => l.physical);
   const currency = ready[0]?.currency ?? "INR";
   const totalCents = ready.reduce((n, l) => n + l.priceCents * l.quantity, 0);
+  const firstName = sellerName.split(" ")[0];
 
   return (
     <div className="grid gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1fr)_360px]">
@@ -97,19 +102,40 @@ export function CartSeller({ id, declined, sellerName, sellerHandle, payTo, line
         </ul>
       </div>
 
-      {ready.length > 0 && payTo && (
-        <form action={action} onSubmit={keepFields(action)} className="card h-fit space-y-4 p-5">
-          <input type="hidden" name="cartId" value={id} />
-          <input type="hidden" name="seen" value={cartSignature(ready)} />
-          <p className="flex items-baseline justify-between gap-4">
-            <span className="text-sm text-ink-soft">Total to {sellerName.split(" ")[0]}</span>
-            <span className="font-display text-3xl font-light tabular-nums" aria-live="polite">{formatPrice(totalCents, currency)}</span>
-          </p>
-          {physical && <DeliveryFields sellerName={sellerName} buyerName={buyerName} />}
-          <PayStep paymentUrl={payTo} amountCents={totalCents} currency={currency} sellerName={sellerName} code={cartCode(id)} />
-          <PaidStep message={state?.message} pending={pending} physical={physical} />
-        </form>
+      {ready.length > 0 && (payTo || onWhatsapp) && (
+        <div className="h-fit space-y-4">
+          {payTo && (
+            <form action={action} onSubmit={keepFields(action)} className="card space-y-4 p-5">
+              <input type="hidden" name="cartId" value={id} />
+              <input type="hidden" name="seen" value={cartSignature(ready)} />
+              <Total label={`Total to ${firstName}`} cents={totalCents} currency={currency} />
+              {physical && <DeliveryFields sellerName={sellerName} buyerName={buyerName} />}
+              <PayStep paymentUrl={payTo} amountCents={totalCents} currency={currency} sellerName={sellerName} code={cartCode(id)} />
+              <PaidStep message={state?.message} pending={pending} physical={physical} />
+            </form>
+          )}
+          {onWhatsapp && (
+            <div className={payTo ? "px-1" : "card space-y-4 p-5"}>
+              {payTo ? (
+                <p className="mb-3 text-sm text-ink-soft">Or ask {firstName} first, with everything here in one message:</p>
+              ) : (
+                <Total label={`Total to ${firstName}`} cents={totalCents} currency={currency} />
+              )}
+              {/* A new form once the cart changes, so the chat link from before isn't offered for the new list. */}
+              <WhatsappEnquiry key={cartSignature(ready)} cartId={id} creatorName={sellerName} main={!payTo} requested={requested} />
+            </div>
+          )}
+        </div>
       )}
     </div>
+  );
+}
+
+function Total({ label, cents, currency }: { label: string; cents: number; currency: string }) {
+  return (
+    <p className="flex items-baseline justify-between gap-4">
+      <span className="text-sm text-ink-soft">{label}</span>
+      <span className="font-display text-3xl font-light tabular-nums" aria-live="polite">{formatPrice(cents, currency)}</span>
+    </p>
   );
 }

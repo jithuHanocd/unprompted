@@ -46,7 +46,9 @@ async function Cart({ searchParams }: Props) {
           <p className="intro-rise mt-3 max-w-2xl text-ink-soft" style={{ "--d": "80ms" } as React.CSSProperties}>
             {carts.length > 1
               ? `You'll make ${carts.length} separate payments, because each one goes straight to its seller. Finish one, then the next.`
-              : "You pay the seller directly, once for everything here. Nothing is held for you until you've paid."}
+              : carts[0].payTo
+                ? "You pay the seller directly, once for everything here. Nothing is held for you until you've paid."
+                : `You send ${carts[0].sellerName.split(" ")[0]} everything here in one WhatsApp message, and agree payment and delivery there. Nothing is held for you until you've paid.`}
           </p>
           <div className="mt-10 space-y-14">
             {carts.map((cart, i) => (
@@ -54,6 +56,8 @@ async function Cart({ searchParams }: Props) {
                 <CartSeller
                   id={cart.id}
                   declined={cart.declined}
+                  requested={cart.requested}
+                  onWhatsapp={cart.onWhatsapp}
                   sellerName={cart.sellerName}
                   sellerHandle={cart.sellerHandle}
                   payTo={cart.payTo}

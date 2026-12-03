@@ -20,13 +20,14 @@ type CartListing = {
 
 /**
  * Whether a listing can be paid for along with others from its seller. One payment has to
- * cover the lot, so the seller's UPI must take any amount. Exclusive work is bought by
- * itself, since someone else may be ahead in the queue for it.
+ * cover the lot, so the seller's UPI must take any amount. With no payment link, a seller on
+ * WhatsApp agrees the payment there. Exclusive work is bought by itself, since someone else
+ * may be ahead in the queue for it.
  */
-export function fitsCart(listing: CartListing) {
+export function fitsCart(listing: CartListing, sellerOnWhatsapp: boolean) {
   return (
     listing.status === "published" && !listing.isDemo && listing.priceCents > 0 && listing.license !== "exclusive" &&
-    Boolean(listing.paymentUrl && takesAnyAmount(listing.paymentUrl, listing.currency)) &&
+    (listing.paymentUrl ? takesAnyAmount(listing.paymentUrl, listing.currency) : sellerOnWhatsapp) &&
     !usesCashfree(listing) && !shipsThroughQikink(listing)
   );
 }
@@ -39,6 +40,9 @@ async function loadLines(where: SQL | undefined, store: Pick<typeof db, "select"
       sellerId: carts.sellerId,
       sellerName: users.name,
       sellerHandle: users.handle,
+      sellerOnWhatsapp: sql<boolean>`${users.whatsapp} is not null`,
+      // The buyer has sent the seller this cart on WhatsApp, and hasn't changed it since.
+      requested: sql<boolean>`exists (select 1 from orders o where o.cart_id = "carts"."id" and o.status = 'requested')`,
       listingId: listings.id,
       wanted: cartItems.quantity,
       slug: listings.slug,
@@ -74,7 +78,7 @@ async function loadLines(where: SQL | undefined, store: Pick<typeof db, "select"
     else if (!physical && row.lastOrder && ["paid", "demo", "refunded"].includes(row.lastOrder)) problem = "You already have this.";
     else if (row.status !== "published") problem = "No longer for sale.";
     else if (row.left === 0) problem = "Sold out.";
-    else if (!fitsCart(row)) problem = "This one is bought on its own page now.";
+    else if (!fitsCart(row, row.sellerOnWhatsapp)) problem = "This one is bought on its own page now.";
     return { ...row, physical, max, quantity: Math.max(1, Math.min(row.wanted, max)), problem };
   });
 }
@@ -95,10 +99,13 @@ export async function getCarts(buyerId: number) {
   return [...groups.values()].map((lines) => ({
     id: lines[0].cartId,
     declined: lines[0].declined,
+    requested: lines[0].requested,
     sellerName: lines[0].sellerName,
     sellerHandle: lines[0].sellerHandle,
+    onWhatsapp: lines[0].sellerOnWhatsapp,
     // Any of the seller's UPI IDs reaches them. Their newest listing has the one they used last.
-    payTo: lines.filter((l) => !l.problem).sort((a, b) => b.listingId - a.listingId)[0]?.paymentUrl ?? null,
+    // Null when everything here is agreed on WhatsApp instead.
+    payTo: lines.filter((l) => !l.problem && l.paymentUrl).sort((a, b) => b.listingId - a.listingId)[0]?.paymentUrl ?? null,
     lines,
   }));
 }

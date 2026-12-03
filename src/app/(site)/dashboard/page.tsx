@@ -168,14 +168,12 @@ async function Dashboard() {
             These people tapped &ldquo;Enquire on WhatsApp&rdquo;. Mark an order as paid only once the money arrives. It can&apos;t be undone. Dismiss the ones that came to nothing.
           </p>
           <ul className="mt-4 space-y-3">
-            {data.requests.map((o) => (
+            {groupByCart(data.requests).map(([o, ...more]) => (
               <li key={o.id} className="card flex flex-wrap items-center justify-between gap-4 p-4">
                 <div className="min-w-0">
-                  <Link href={`/listing/${o.slug}`} className="font-semibold hover:text-accent">
-                    {o.title}
-                  </Link>
+                  <OrderedItems items={[o, ...more]} />
                   <p className="text-sm text-ink-soft">
-                    {o.quantity > 1 && `${o.quantity} for `}{formatPrice(o.amountCents, o.currency)} from{" "}
+                    <OrderedTotal items={[o, ...more]} /> from{" "}
                     <Link href={`/u/${o.buyerHandle}`} className="link">
                       {o.buyerName}
                     </Link>{" "}

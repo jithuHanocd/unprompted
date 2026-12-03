@@ -34,10 +34,10 @@ import { db, schema, closeDb } from "@/lib/db";
 import { openWorkDraft, saveWorkDraft } from "@/app/actions/drafts";
 import { createPost, updatePost } from "@/app/actions/posts";
 import { buyListing, claimPayment, createListing, enquireOnWhatsapp, markDelivered, reviewOrder, shipOrder, updateListing, updateStock, withdrawListing } from "@/app/actions/listings";
-import { addToCart, placeCart, setCartQuantity } from "@/app/actions/cart";
+import { addToCart, enquireCart, placeCart, setCartQuantity } from "@/app/actions/cart";
 import { reviewProcessEvidence } from "@/app/actions/admin";
 import { cartCount, getCarts, getOrderedCarts, inCart } from "@/lib/cart";
-import { cartSignature } from "@/lib/direct-orders";
+import { cartCode, cartSignature } from "@/lib/direct-orders";
 import { cartTimeline } from "@/lib/order-tracking";
 import { getCreator, getDashboard, getMerchOrders, getMerchSales, getOrderStatus, getStock, getTrackedOrders, salesCount, searchListings } from "@/lib/data";
 import { deleteAccount, soldListingCount } from "@/lib/account-deletion";
@@ -616,6 +616,86 @@ describe.skipIf(!configured)("publishing against isolated PostgreSQL", () => {
     expect(await deleteAccount(buyer.id)).toMatchObject({ outcome: "emptied" });
     expect(await cartCount(buyer.id)).toBe(0);
     expect(await orders(cart.id)).toHaveLength(3);
+  });
+
+  it("sends a whole cart on WhatsApp as one request, which follows the cart", async () => {
+    const send = (fields: Record<string, string>) => { const fd = new FormData(); for (const [k, v] of Object.entries(fields)) fd.set(k, v); return fd; };
+    const publish = async (fields: Record<string, string>) => {
+      const fd = form("listing"); for (const [k, v] of Object.entries({ price: "400", category: "homeware", ...fields })) fd.set(k, v);
+      // The other seller, since the first has used up its listings for the day in these tests.
+      session.id = other;
+      await expect(createListing(null, fd)).rejects.toThrow("REDIRECT:");
+      return (await db.select().from(schema.listings).where(eq(schema.listings.title, fields.title)))[0];
+    };
+    await db.update(schema.users).set({ whatsapp: "+919876543210" }).where(eq(schema.users.id, other));
+    try {
+      const mug = await publish({ title: "WhatsApp mug", paymentUrl: "" });
+      const plate = await publish({ title: "WhatsApp plate", paymentUrl: "" });
+      const [buyer] = await db.insert(schema.users).values({ handle: "wa_cart_buyer", name: "wa_cart_buyer", email: "wa_cart_buyer@publishing.test", passwordHash: "test-only" }).returning();
+      const orders = (cartId: number) => db.select().from(schema.orders).where(eq(schema.orders.cartId, cartId)).orderBy(schema.orders.listingId);
+      const cartOf = async () => (await getCarts(buyer.id))[0];
+      const enquire = (cartId: number) => enquireCart(null, send({ cartId: String(cartId) }));
+
+      // No payment link, but the seller is on WhatsApp, so it goes in a cart.
+      session.id = buyer.id;
+      expect(await addToCart(null, send({ slug: mug.slug, quantity: "2" }))).toHaveProperty("ok", true);
+      expect(await addToCart(null, send({ slug: plate.slug, quantity: "1" }))).toHaveProperty("ok", true);
+      let cart = (await cartOf())!;
+      expect(cart).toMatchObject({ payTo: null, onWhatsapp: true, requested: false });
+
+      // One message for everything, with the cart's order number. The cart stays open.
+      const sent = await enquire(cart.id);
+      const text = decodeURIComponent(sent?.url?.split("text=")[1] ?? "");
+      expect(sent?.url).toMatch(/^https:\/\/wa\.me\/919876543210\?text=/);
+      expect(text).toContain(`2 × "WhatsApp mug"`);
+      expect(text).toContain(`"WhatsApp plate"`);
+      expect(text).toContain(`Order number: ${cartCode(cart.id)}`);
+      expect((await orders(cart.id)).map((o) => [o.listingId, o.quantity, o.status])).toEqual([[mug.id, 2, "requested"], [plate.id, 1, "requested"]]);
+      expect(await cartOf()).toMatchObject({ id: cart.id, requested: true });
+      // Asking again doesn't add a second request.
+      await enquire(cart.id);
+      expect(await orders(cart.id)).toHaveLength(2);
+      expect((await getDashboard(other)).requests.filter((o) => o.cartId === cart.id)).toHaveLength(2);
+
+      // Nobody else can send it.
+      session.id = creator;
+      expect(await enquire(cart.id)).toMatchObject({ message: "This cart isn't available." });
+
+      // Changing the cart takes the request back, so the seller can't mark the old list as paid.
+      session.id = buyer.id;
+      await setCartQuantity(cart.id, mug.id, 1);
+      expect(await orders(cart.id)).toHaveLength(0);
+      expect(await cartOf()).toMatchObject({ requested: false });
+
+      // The seller dismisses it as one request, and the cart is still there.
+      await enquire(cart.id);
+      const [first] = await orders(cart.id);
+      session.id = other;
+      await reviewOrder(send({ id: String(first.id), decision: "dismissed" }));
+      expect(await orders(cart.id)).toHaveLength(0);
+      session.id = buyer.id;
+      expect((await cartOf())?.lines).toHaveLength(2);
+
+      // Paid for in the chat: the seller marks it all paid, and the cart moves to "Ordered".
+      await enquire(cart.id);
+      session.id = other;
+      await reviewOrder(send({ id: String((await orders(cart.id))[0].id), decision: "paid" }));
+      expect((await orders(cart.id)).map((o) => o.status)).toEqual(["paid", "paid"]);
+      expect(await cartOf()).toBeUndefined();
+      expect((await getOrderedCarts(buyer.id)).map((c) => [c.id, c.items.length])).toEqual([[cart.id, 2]]);
+
+      // With a UPI link too, a request becomes the payment when the buyer pays from the cart.
+      const bowl = await publish({ title: "WhatsApp or UPI bowl", paymentUrl: "maker@okhdfc" });
+      session.id = buyer.id;
+      expect(await addToCart(null, send({ slug: bowl.slug, quantity: "1" }))).toHaveProperty("ok", true);
+      cart = (await cartOf())!;
+      expect(cart.payTo).toBe(bowl.paymentUrl);
+      await enquire(cart.id);
+      await expect(placeCart(null, send({ cartId: String(cart.id), seen: cartSignature(cart.lines), reference: "UTR900", pickup: "on" }))).rejects.toThrow("REDIRECT:");
+      expect((await orders(cart.id)).map((o) => [o.status, o.paymentReference])).toEqual([["pending", "UTR900"]]);
+    } finally {
+      await db.update(schema.users).set({ whatsapp: null }).where(eq(schema.users.id, other));
+    }
   });
 
   it("restores product photos from a draft and applies a new cover and mixed photo order on edit", async () => {

@@ -459,8 +459,9 @@ export async function reviewOrder(fd: FormData) {
 
     // Dismissing a WhatsApp request removes it. Nobody said they'd paid, so there's nothing to tell the buyer.
     // If they've said so in the meantime, the order stays, to be checked as a payment.
+    // A cart sent on WhatsApp is one request. The cart itself stays, for the buyer to change or pay for.
     if (decision === "dismissed") {
-      await tx.delete(schema.orders).where(and(eq(schema.orders.id, id), eq(schema.orders.status, "requested")));
+      await tx.delete(schema.orders).where(and(inArray(schema.orders.id, group.map((o) => o.id)), eq(schema.orders.status, "requested")));
       return "dismissed" as const;
     }
 
@@ -474,6 +475,10 @@ export async function reviewOrder(fd: FormData) {
     // The buyer finds a declined cart as they left it, with the order number that's on their payment.
     if (found.cartId && decision === "declined") {
       await tx.update(schema.carts).set({ placedAt: null, declinedAt: new Date() }).where(eq(schema.carts.id, found.cartId));
+    }
+    // Paid for on WhatsApp, so the cart is done. It moves to "Ordered" on the buyer's cart page.
+    if (found.cartId && decision === "paid") {
+      await tx.update(schema.carts).set({ placedAt: new Date() }).where(and(eq(schema.carts.id, found.cartId), isNull(schema.carts.placedAt)));
     }
 
     // An exclusive listing, which is never in a cart, goes to the buyer whose payment the seller confirms.

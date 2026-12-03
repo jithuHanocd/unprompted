@@ -196,6 +196,13 @@ export const orders = pgTable(
     status: text("status", { enum: ["demo", "requested", "pending","paid", "declined", "refunded"] }).notNull(),
     // What the buyer gave the seller to find the payment, such as a transaction ID.
     paymentReference: text("payment_reference").notNull().default(""),
+    // Delivery of a physical order, as the seller (or the buyer, for deliveredAt) tells us.
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    shippedAt: timestamp("shipped_at", { withTimezone: true }),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    /** A key of COURIERS in order-tracking.ts, or "" before it ships. */
+    courier: text("courier").notNull().default(""),
+    trackingNumber: text("tracking_number").notNull().default(""),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("orders_listing_buyer_idx").on(t.listingId, t.buyerId), index("orders_buyer_idx").on(t.buyerId)],

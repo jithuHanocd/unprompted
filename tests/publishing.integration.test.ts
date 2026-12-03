@@ -33,9 +33,9 @@ vi.mock("@/lib/email", () => ({ sendEmail: async () => true, escapeHtml: (s: str
 import { db, schema, closeDb } from "@/lib/db";
 import { openWorkDraft, saveWorkDraft } from "@/app/actions/drafts";
 import { createPost, updatePost } from "@/app/actions/posts";
-import { createListing, enquireOnWhatsapp, reviewOrder, updateListing, withdrawListing } from "@/app/actions/listings";
+import { createListing, enquireOnWhatsapp, markDelivered, reviewOrder, shipOrder, updateListing, withdrawListing } from "@/app/actions/listings";
 import { reviewProcessEvidence } from "@/app/actions/admin";
-import { getCreator, getDashboard, getMerchOrders, getMerchSales, getOrderStatus, salesCount, searchListings } from "@/lib/data";
+import { getCreator, getDashboard, getMerchOrders, getMerchSales, getOrderStatus, getTrackedOrder, salesCount, searchListings } from "@/lib/data";
 import { deleteAccount, soldListingCount } from "@/lib/account-deletion";
 import { deleteMyAccount } from "@/app/actions/account";
 import { STAGES } from "@/lib/scoring";
@@ -307,6 +307,47 @@ describe.skipIf(!configured)("publishing against isolated PostgreSQL", () => {
       expect((await db.select().from(schema.listings).where(eq(schema.listings.id, listing.id)))[0].status).toBe("sold");
       expect(await salesCount(listing.id)).toBe(1);
     } finally { await db.update(schema.users).set({ whatsapp: null }).where(eq(schema.users.id, creator)); }
+  });
+
+  it("follows a physical order from payment to delivery", async () => {
+    const send = (fields: Record<string, string>) => { const fd = new FormData(); for (const [k, v] of Object.entries(fields)) fd.set(k, v); return fd; };
+    const fd = form("listing"); fd.set("title", "Tracked mug"); fd.set("category", "homeware"); fd.set("price", "500"); fd.set("paymentUrl", "maker@okhdfc");
+    await expect(createListing(null, fd)).rejects.toThrow("REDIRECT:");
+    const [listing] = await db.select().from(schema.listings).where(eq(schema.listings.title, "Tracked mug"));
+    const [{ id }] = await db.insert(schema.orders).values({ listingId: listing.id, buyerId: other, status: "pending", amountCents: 50000, currency: "INR", paymentReference: "UTR999" }).returning();
+    const order = () => getTrackedOrder(listing.id, other);
+    const ship = { id: String(id), courier: "delhivery", trackingNumber: "12 3456 7890" };
+
+    // Nothing ships before it's paid for.
+    expect(await shipOrder(null, send(ship))).not.toHaveProperty("ok");
+    await reviewOrder(send({ id: String(id), decision: "paid" }));
+    expect(await order()).toMatchObject({ status: "paid", paidAt: expect.any(Date), shippedAt: null });
+    expect((await getDashboard(creator)).deliveries.map((o) => o.id)).toContain(id);
+
+    // The buyer can't ship, and a stranger can't do anything.
+    session.id = other;
+    expect(await shipOrder(null, send(ship))).not.toHaveProperty("ok");
+    const [stranger] = await db.insert(schema.users).values({ handle: "tracking_stranger", name: "Stranger", email: "stranger@publishing.test", passwordHash: "test-only" }).returning();
+    session.id = stranger.id;
+    await markDelivered(send({ id: String(id) }));
+    expect((await order())?.deliveredAt).toBeNull();
+
+    session.id = creator;
+    expect(await shipOrder(null, send({ ...ship, courier: "constructor" }))).not.toHaveProperty("ok");
+    expect(await shipOrder(null, send({ ...ship, trackingNumber: "https://evil.com" }))).not.toHaveProperty("ok");
+    expect(await shipOrder(null, send(ship))).toHaveProperty("ok", true);
+    const shipped = await order();
+    expect(shipped).toMatchObject({ courier: "delhivery", trackingNumber: "1234567890", shippedAt: expect.any(Date) });
+    expect(await shipOrder(null, send({ ...ship, trackingNumber: "9999999999" }))).toHaveProperty("ok", true);
+    expect(await order()).toMatchObject({ trackingNumber: "9999999999", shippedAt: shipped!.shippedAt });
+
+    session.id = other;
+    expect((await getDashboard(other)).purchases.find((p) => p.slug === listing.slug)).toMatchObject({ tracked: true, deliveredAt: null });
+    await markDelivered(send({ id: String(id) }));
+    expect((await order())?.deliveredAt).toEqual(expect.any(Date));
+    session.id = creator;
+    expect(await shipOrder(null, send(ship))).not.toHaveProperty("ok");
+    expect((await getDashboard(creator)).deliveries.map((o) => o.id)).not.toContain(id);
   });
 
   it("restores product photos from a draft and applies a new cover and mixed photo order on edit", async () => {

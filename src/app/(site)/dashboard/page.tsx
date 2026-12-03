@@ -2,7 +2,8 @@ import { DraftList } from "@/components/DraftList";
 import { WithdrawListing } from "@/components/WithdrawListing";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { reviewOrder } from "@/app/actions/listings";
+import { markDelivered, reviewOrder } from "@/app/actions/listings";
+import { ShipOrderForm } from "@/components/ShipOrderForm";
 import { Suspense } from "react";
 import { Avatar } from "@/components/Avatar";
 import { Cover } from "@/components/Cover";
@@ -200,6 +201,47 @@ async function Dashboard() {
         </section>
       )}
 
+      {data.deliveries.length > 0 && (
+        <section id="deliveries" className="mt-12">
+          <h2 className="text-2xl font-normal">Orders to deliver</h2>
+          <p className="mt-1 text-sm text-ink-soft">
+            Buyers follow these steps on the product page, and get an email when you ship. Handing it over in person? Skip shipping and open Delivered.
+          </p>
+          <ul className="mt-4 space-y-3">
+            {data.deliveries.map((o) => (
+              <li key={o.id} className="card space-y-4 p-4">
+                <div className="min-w-0">
+                  <Link href={`/listing/${o.slug}`} className="font-semibold hover:text-accent">
+                    {o.title}
+                  </Link>
+                  <p className="text-sm text-ink-soft">
+                    {formatPrice(o.amountCents, o.currency)} from{" "}
+                    <Link href={`/u/${o.buyerHandle}`} className="link">
+                      {o.buyerName}
+                    </Link>{" "}
+                    · Order {orderCode(o.listingId, o.buyerId)}
+                  </p>
+                  <p className={`mt-1 text-sm font-semibold ${o.shippedAt ? "text-human" : "text-assist"}`}>
+                    {o.shippedAt ? `Shipped ${formatDate(o.shippedAt)}` : "Paid, not shipped yet"}
+                  </p>
+                </div>
+                <ShipOrderForm id={o.id} shipped={Boolean(o.shippedAt)} courier={o.courier} trackingNumber={o.trackingNumber} />
+                {/* Can't be undone, so it takes two taps. */}
+                <details>
+                  <summary className="cursor-pointer text-sm text-muted">Delivered…</summary>
+                  <form action={markDelivered} className="mt-2">
+                    <input type="hidden" name="id" value={o.id} />
+                    <SubmitButton className="btn-ghost px-5 py-2" pendingText="Saving…">
+                      Yes, the buyer has it
+                    </SubmitButton>
+                  </form>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {questions.length > 0 && (
         <section className="mt-12">
           <h2 className="text-2xl font-normal">Questions about your work</h2>
@@ -361,6 +403,11 @@ async function Dashboard() {
                     <span className="text-xs text-muted">
                       by {p.creatorName} · {formatDate(p.createdAt)}
                     </span>
+                    {p.status === "paid" && p.tracked && (
+                      <span className={`block text-xs font-semibold ${p.deliveredAt || p.shippedAt ? "text-human" : "text-assist"}`}>
+                        {p.deliveredAt ? `Delivered ${formatDate(p.deliveredAt)}` : p.shippedAt ? "Shipped. See tracking" : "Paid. Waiting to be shipped"}
+                      </span>
+                    )}
                     {p.status === "requested" && <span className="block text-xs font-semibold text-muted">Asked on WhatsApp, not paid yet</span>}
                     {p.status === "pending" && <span className="block text-xs font-semibold text-assist">Waiting for the seller to confirm</span>}
                     {p.status === "declined" && <span className="block text-xs font-semibold text-heavy">Payment not confirmed</span>}

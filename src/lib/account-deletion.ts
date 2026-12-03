@@ -105,6 +105,8 @@ export async function deleteAccount(userId: number): Promise<DeletionResult> {
       eq(orders.status, "requested"),
       or(eq(orders.buyerId, user.id), kept.length ? inArray(orders.listingId, kept.map((l) => l.id)) : undefined),
     ));
+    // A tracking number can lead to the buyer's address. The sale itself stays on record.
+    await tx.update(orders).set({ courier: "", trackingNumber: "" }).where(eq(orders.buyerId, user.id));
     if (files.length) await tx.delete(uploads).where(inArray(uploads.name, files));
 
     if (kept.length) {

@@ -6,7 +6,7 @@ import { publishDraft, PublicationConflict, type Transaction } from "@/lib/publi
 import { hasDuplicateEvidence } from "@/lib/evidence";
 import { isAutoEvidence } from "@/lib/post-form";
 import { randomBytes } from "node:crypto";
-import { and, eq, gt, inArray, ne, notInArray } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, ne, notInArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { fulfillmentVariants } from "@/lib/qikink";
 import { redirect } from "next/navigation";
@@ -21,6 +21,7 @@ import { UNVERIFIED_MESSAGE } from "@/lib/email-verification";
 import { formatPrice, siteUrl } from "@/lib/format";
 import { announce } from "@/lib/indexnow";
 import { MAX_EVIDENCE, parseListingForm, UNREADABLE_EVIDENCE, UNREADABLE_IMAGE, type CreateState, type PreviewState } from "@/lib/listing-form";
+import { COURIERS, parseTrackingNumber } from "@/lib/order-tracking";
 import { PAYMENT_LINK_HELP, parsePaymentLink, UPI_NEEDS_RUPEES, upiId } from "@/lib/payment-link";
 import { withinLimit } from "@/lib/rate-limit";
 import { track } from "@/lib/track";
@@ -245,7 +246,7 @@ export async function buyListing(slug: string) {
 
     const [order] = await tx
       .insert(schema.orders)
-      .values({ listingId: listing.id, buyerId: user.id, amountCents: listing.priceCents, currency: listing.currency, status: listing.isDemo ? "demo" : "paid" })
+      .values({ listingId: listing.id, buyerId: user.id, amountCents: listing.priceCents, currency: listing.currency, status: listing.isDemo ? "demo" : "paid", paidAt: new Date() })
       // Already bought by this user (orders_listing_buyer_idx).
       .onConflictDoNothing()
       .returning({ id: schema.orders.id });
@@ -446,7 +447,7 @@ export async function reviewOrder(fd: FormData) {
 
     const [order] = await tx
       .update(schema.orders)
-      .set({ status: decision })
+      .set({ status: decision, paidAt: decision === "paid" ? new Date() : null })
       .where(and(eq(schema.orders.id, id), inArray(schema.orders.status, ["pending", "requested"])))
       .returning({ buyerId: schema.orders.buyerId });
     if (!order) return null;
@@ -466,7 +467,7 @@ export async function reviewOrder(fd: FormData) {
       outbid = others.map((o) => o.buyerId);
       await tx.delete(schema.orders).where(and(eq(schema.orders.listingId, listing.id), eq(schema.orders.status, "requested")));
     }
-    return { buyerId: order.buyerId, title: listing.title, slug: listing.slug, outbid, listingId: listing.id, category: listing.category };
+    return { buyerId: order.buyerId, title: listing.title, slug: listing.slug, outbid, listingId: listing.id, category: listing.category, physical: listing.license === "physical" };
   });
   if (!result) return;
   if (result === "dismissed") {
@@ -496,15 +497,95 @@ export async function reviewOrder(fd: FormData) {
   if (buyer) {
     await notify(
       buyer.email,
-      decision === "paid" ? `"${result.title}" is unlocked` : `Your payment for "${result.title}" wasn't confirmed`,
+      decision === "paid" ? (result.physical ? `Payment confirmed for "${result.title}"` : `"${result.title}" is unlocked`) : `Your payment for "${result.title}" wasn't confirmed`,
       decision === "paid"
-        ? [`The seller confirmed your payment for "${result.title}". It's unlocked and ready for you.`]
+        ? [`The seller confirmed your payment for "${result.title}". ${result.physical ? "You can follow your order on its page, and we'll email you when it ships." : "It's unlocked and ready for you."}`]
         : [`The seller couldn't confirm your payment for "${result.title}".`, "If you did pay, check your payment reference and send it again from the listing, or contact us."],
       `/listing/${result.slug}`,
     );
   }
   revalidatePath("/dashboard");
   revalidatePath("/admin/merch");
+}
+
+/** A paid physical order that hasn't been delivered, with what the delivery actions need. */
+async function openDelivery(fd: FormData) {
+  const id = Number(fd.get("id"));
+  if (!Number.isInteger(id)) return null;
+  const [row] = await db
+    .select({ order: schema.orders, title: schema.listings.title, slug: schema.listings.slug, sellerId: schema.listings.creatorId })
+    .from(schema.orders)
+    .innerJoin(schema.listings, eq(schema.listings.id, schema.orders.listingId))
+    .where(and(eq(schema.orders.id, id), eq(schema.orders.status, "paid"), eq(schema.listings.license, "physical"), isNull(schema.orders.deliveredAt)))
+    .limit(1);
+  return row ?? null;
+}
+
+async function emailOf(userId: number) {
+  const [row] = await db.select({ email: schema.users.email }).from(schema.users).where(eq(schema.users.id, userId)).limit(1);
+  return row?.email ?? null;
+}
+
+/** The seller says a parcel is on its way, or corrects its courier or tracking number until it arrives. */
+export async function shipOrder(_prev: PaymentState, fd: FormData): Promise<PaymentState> {
+  const user = await getCurrentUser();
+  if (!user) return { message: "Your session expired. Log in again." };
+  const courier = String(fd.get("courier") ?? "");
+  if (!Object.hasOwn(COURIERS, courier)) return { message: "Choose the courier." };
+  const trackingNumber = parseTrackingNumber(String(fd.get("trackingNumber") ?? ""));
+  if (trackingNumber === null) return { message: "Enter just the tracking number: letters, digits and hyphens." };
+
+  const row = await openDelivery(fd);
+  if (!row || row.sellerId !== user.id) return { message: "This order can't be updated any more." };
+  const first = !row.order.shippedAt;
+  if (!first && row.order.courier === courier && row.order.trackingNumber === trackingNumber) return { ok: true, message: "Nothing to change." };
+  const [updated] = await db
+    .update(schema.orders)
+    .set({ courier, trackingNumber, shippedAt: row.order.shippedAt ?? new Date() })
+    .where(and(eq(schema.orders.id, row.order.id), isNull(schema.orders.deliveredAt)))
+    .returning({ id: schema.orders.id });
+  if (!updated) return { message: "This order can't be updated any more." };
+
+  await notify(
+    await emailOf(row.order.buyerId),
+    first ? `"${row.title}" is on its way` : `New tracking details for "${row.title}"`,
+    [
+      first ? `The seller has shipped "${row.title}".` : `The seller updated the delivery details for "${row.title}".`,
+      `Courier: ${COURIERS[courier].label}${trackingNumber ? `. Tracking number: ${trackingNumber}` : ""}`,
+      "Follow your order here, and tell us when it arrives:",
+    ],
+    `/listing/${row.slug}`,
+  );
+  revalidatePath("/dashboard");
+  revalidatePath(`/listing/${row.slug}`);
+  return { ok: true, message: "Saved. The buyer can see this now." };
+}
+
+/** The order arrived, or was handed over. Either side can say so, and the other is told. */
+export async function markDelivered(fd: FormData) {
+  const user = await getCurrentUser();
+  if (!user) return;
+  const row = await openDelivery(fd);
+  if (!row) return;
+  const bySeller = row.sellerId === user.id;
+  if (!bySeller && row.order.buyerId !== user.id) return;
+  const [updated] = await db
+    .update(schema.orders)
+    .set({ deliveredAt: new Date() })
+    .where(and(eq(schema.orders.id, row.order.id), isNull(schema.orders.deliveredAt)))
+    .returning({ id: schema.orders.id });
+  if (!updated) return;
+
+  await notify(
+    await emailOf(bySeller ? row.order.buyerId : row.sellerId),
+    `"${row.title}" was delivered`,
+    bySeller
+      ? [`The seller marked "${row.title}" as delivered.`, "If it hasn't reached you, contact the seller first. If they don't respond, contact us."]
+      : [`${user.name} (@${user.handle}) says "${row.title}" has arrived.`],
+    bySeller ? `/listing/${row.slug}` : "/dashboard",
+  );
+  revalidatePath("/dashboard");
+  revalidatePath(`/listing/${row.slug}`);
 }
 
 export async function updatePaymentLink(_prev: PaymentState, fd: FormData): Promise<PaymentState> {

@@ -183,6 +183,13 @@
       "when": 1796275590395,
       "tag": "0025_seller_whatsapp",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796277968951,
+      "tag": "0026_order_tracking",
+      "breakpoints": true
     }
   ]
 }

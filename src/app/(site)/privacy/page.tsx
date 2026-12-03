@@ -44,7 +44,8 @@ export default function PrivacyPage() {
             and notes.
           </li>
           <li>
-            <strong className="text-ink">Activity on the site:</strong> purchases, comments, appreciations, who you follow,
+            <strong className="text-ink">Activity on the site:</strong> purchases, the courier and tracking number a seller
+            adds to an order (seen by its buyer and seller only), comments, appreciations, who you follow,
             reports you file, questions you ask creators, and the review history of your work.
           </li>
           <li>

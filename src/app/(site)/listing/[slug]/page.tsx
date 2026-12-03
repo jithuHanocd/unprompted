@@ -26,10 +26,11 @@ import { getCurrentUser } from "@/lib/auth";
 import { browseHref } from "@/lib/browse";
 import { categoryLabel, isCategory, LICENSES, licenseLabel } from "@/lib/categories";
 import { ListingCard } from "@/components/ListingCard";
-import { getListing, getMerchOrders, getOrderStatus, hasPendingOrder, salesCount, searchListings, type MerchOrder } from "@/lib/data";
+import { getListing, getMerchOrders, getOrderStatus, getTrackedOrder, hasPendingOrder, salesCount, searchListings, type MerchOrder } from "@/lib/data";
 import { formatDate, formatPrice, plural, siteUrl } from "@/lib/format";
 import { orderCode } from "@/lib/direct-orders";
 import { paymentProvider, upiId, upiPayLink } from "@/lib/payment-link";
+import { OrderTimeline } from "@/components/OrderTimeline";
 import { QrCode } from "@/components/QrCode";
 import { WhatsappEnquiry } from "@/components/WhatsappEnquiry";
 import { EVIDENCE_KINDS, TIER_INFO, type Tier } from "@/lib/scoring";
@@ -100,6 +101,9 @@ async function ListingView({ params, searchParams }: Props) {
   // The seller's UPI link with this buyer's amount and order number filled in.
   const code = user ? orderCode(listing.id, user.id) : "";
   const upiLink = user && listing.paymentUrl ? upiPayLink(listing.paymentUrl, { priceCents: listing.priceCents, currency: listing.currency, payee: creator.name, note: code }) : null;
+  // Follows a physical order the seller delivers, from payment to arrival.
+  const tracked = user && !isOwner && listing.license === "physical" && (orderStatus === "paid" || orderStatus === "pending") ? await getTrackedOrder(listing.id, user.id) : null;
+  const timeline = tracked && <OrderTimeline order={tracked} code={code} sellerName={creator.name.split(" ")[0]} />;
   const loginHref = user ? undefined : `/login?next=${encodeURIComponent(`/listing/${listing.slug}`)}`;
   const enquire = (merch: boolean) =>
     creator.onWhatsapp ? (
@@ -140,6 +144,7 @@ async function ListingView({ params, searchParams }: Props) {
           </>
         ) : shipping ? (
           <div className="space-y-4">
+            {timeline}
             {merchOrders.length > 0 && <MerchOrders orders={merchOrders} />}
             {listing.status !== "published" ? (
               <p className="rounded-lg bg-paper px-4 py-3 text-sm text-ink-soft">This product is not currently for sale.</p>
@@ -153,6 +158,8 @@ async function ListingView({ params, searchParams }: Props) {
               <CashfreeCheckout slug={listing.slug} label={`${merchOrders.length ? "Order another" : "Pay"} · ${formatPrice(listing.priceCents, listing.currency)}`} askPhone={!user.phone?.startsWith("+91")} variants={variants} askEmail={!user.email} />
             )}
           </div>
+        ) : timeline ? (
+          timeline
         ) : purchased ? (
           <p className="rounded-lg bg-paper px-4 py-3 text-sm font-semibold text-human">You own this. It&apos;s unlocked below.</p>
         ) : orderStatus === "pending" ? (
@@ -263,7 +270,7 @@ async function ListingView({ params, searchParams }: Props) {
           }}
         />
       )}
-      <Banners status={listing.status} created={query.created === "1"} purchased={query.purchased === "1" || rechecked === "paid"} claimed={query.claimed === "1"} payment={rechecked === "refund_due" ? "refund_due" : typeof query.payment === "string" ? query.payment : undefined} isDemo={listing.isDemo} isOwner={isOwner} owned={purchased && !shipping} merch={shipping} />
+      <Banners status={listing.status} created={query.created === "1"} purchased={query.purchased === "1" || rechecked === "paid"} claimed={query.claimed === "1"} payment={rechecked === "refund_due" ? "refund_due" : typeof query.payment === "string" ? query.payment : undefined} isDemo={listing.isDemo} isOwner={isOwner} owned={purchased && !shipping} merch={shipping} physical={physical} />
 
       <nav className="mb-4 text-sm text-muted" aria-label="Breadcrumb">
         <Link href={listing.priceCents > 0 ? "/marketplace" : "/explore"} className="hover:text-ink">
@@ -504,7 +511,8 @@ async function MoreLikeThis({ id, category }: { id: number; category: string }) 
           See all
         </Link>
       </div>
-      <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 no-scrollbar sm:-mx-6 sm:px-6 lg:mx-0 lg:grid lg:grid-cols-4 lg:gap-5 lg:overflow-visible lg:px-0">
+      {/* relative keeps the cards' hidden labels inside the row, or they widen the page on phones. */}
+      <div className="relative -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 no-scrollbar sm:-mx-6 sm:px-6 lg:mx-0 lg:grid lg:grid-cols-4 lg:gap-5 lg:overflow-visible lg:px-0">
         {items.map((l) => (
           <div key={l.id} className="flex w-[70%] shrink-0 snap-start sm:w-[42%] lg:w-auto [&>a]:border-x">
             <ListingCard listing={l} />
@@ -525,6 +533,7 @@ function Banners({
   isOwner,
   owned,
   merch,
+  physical,
 }: {
   status: string;
   created: boolean;
@@ -535,6 +544,7 @@ function Banners({
   isOwner: boolean;
   owned: boolean;
   merch: boolean;
+  physical: boolean;
 }) {
   const banner = (tone: string, text: React.ReactNode) => (
     <div className={`mb-6 rounded-xl border px-4 py-3 text-sm ${tone}`} role="status">
@@ -565,9 +575,9 @@ function Banners({
     );
   }
   if (created) return banner("border-human/40 bg-card text-ink", <><strong>Your listing is live.</strong> Share the badge below to show your score anywhere.</>);
-  if (claimed && !owned) return banner("border-human/40 bg-card text-ink", <><strong>The seller&apos;s been told.</strong> The work unlocks here once they&apos;ve checked your payment.</>);
+  if (claimed && !owned) return banner("border-human/40 bg-card text-ink", <><strong>The seller&apos;s been told.</strong> {physical ? "They'll check your payment, and you can follow your order here." : "The work unlocks here once they've checked your payment."}</>);
   if (purchased && merch) return banner("border-human/40 bg-card text-ink", <><strong>Order placed.</strong> We&apos;ve emailed you a confirmation. It will be printed and shipped to the address you entered, and you can follow it here.</>);
-  if (purchased) return banner("border-human/40 bg-card text-ink", <><strong>It&apos;s yours.</strong> The full work is unlocked below.{isDemo && " (Demo purchase, no payment taken.)"}</>);
+  if (purchased) return banner("border-human/40 bg-card text-ink", <><strong>It&apos;s yours.</strong> {physical ? "You can follow your order here." : "The full work is unlocked below."}{isDemo && " (Demo purchase, no payment taken.)"}</>);
   if (payment === "failed" && !owned) return banner("border-heavy/40 bg-card text-ink", <><strong>The payment didn&apos;t go through.</strong> No money was taken. You can try again below.</>);
   if (payment === "pending" && !owned) return banner("border-assist/40 bg-card text-ink", <><strong>Your payment is still processing.</strong> If it goes through, {merch ? "your order is placed" : "the work unlocks here"} and we&apos;ll email you. Refresh in a minute.</>);
   if (payment === "refund_due") return banner("border-heavy/40 bg-card text-ink", <><strong>We couldn&apos;t complete this order.</strong> Your payment arrived, but {merch ? "we couldn't accept the order" : "the listing was no longer available to you"}. We&apos;ll refund it to the way you paid.</>);

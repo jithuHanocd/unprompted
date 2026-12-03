@@ -167,6 +167,25 @@ export async function getOrderStatus(listingId: number, userId: number) {
 }
 
 /**
+ * Orders the seller delivers themselves. Merchandise paid for through Cashfree
+ * has its own status (getMerchOrders), since Qikink prints and ships it.
+ */
+const SELLER_DELIVERS = sql<boolean>`not exists (select 1 from payments p where p.provider_order_id = "orders"."payment_reference")`;
+
+/** A buyer's order for a physical listing, for the delivery timeline. Null before they've said they've paid. */
+export async function getTrackedOrder(listingId: number, buyerId: number) {
+  const [row] = await db
+    .select({
+      id: orders.id, status: orders.status, amountCents: orders.amountCents, createdAt: orders.createdAt, paidAt: orders.paidAt,
+      shippedAt: orders.shippedAt, deliveredAt: orders.deliveredAt, courier: orders.courier, trackingNumber: orders.trackingNumber,
+    })
+    .from(orders)
+    .where(and(eq(orders.listingId, listingId), eq(orders.buyerId, buyerId), inArray(orders.status, ["pending", "paid"]), SELLER_DELIVERS))
+    .limit(1);
+  return row ?? null;
+}
+
+/**
  * How long a buyer's payment claim holds an exclusive listing for them. A seller
  * who never answers would otherwise keep it off the market for good; after this,
  * other buyers can claim it too, and whichever claim the seller confirms wins.
@@ -365,8 +384,34 @@ export async function getDashboard(userId: number) {
     .where(and(eq(listings.creatorId, userId), inArray(orders.status, ["pending", "requested"])))
     .orderBy(asc(orders.createdAt));
 
+  // Paid physical orders that haven't arrived, oldest first.
+  const deliveries = await db
+    .select({
+      id: orders.id,
+      listingId: orders.listingId,
+      buyerId: orders.buyerId,
+      amountCents: orders.amountCents,
+      currency: orders.currency,
+      createdAt: orders.createdAt,
+      shippedAt: orders.shippedAt,
+      courier: orders.courier,
+      trackingNumber: orders.trackingNumber,
+      slug: listings.slug,
+      title: listings.title,
+      buyerName: users.name,
+      buyerHandle: users.handle,
+    })
+    .from(orders)
+    .innerJoin(listings, eq(orders.listingId, listings.id))
+    .innerJoin(users, eq(orders.buyerId, users.id))
+    .where(and(eq(listings.creatorId, userId), eq(listings.license, "physical"), eq(orders.status, "paid"), isNull(orders.deliveredAt), SELLER_DELIVERS))
+    .orderBy(asc(orders.createdAt));
+
   const purchases = await db
     .select({
+      tracked: sql<boolean>`(${listings.license} = 'physical' and ${SELLER_DELIVERS})`,
+      shippedAt: orders.shippedAt,
+      deliveredAt: orders.deliveredAt,
       slug: listings.slug,
       title: listings.title,
       amountCents: orders.amountCents,
@@ -390,6 +435,7 @@ export async function getDashboard(userId: number) {
     },
     waiting: open.filter((o) => o.status === "pending"),
     requests: open.filter((o) => o.status === "requested"),
+    deliveries,
     purchases,
   };
 }

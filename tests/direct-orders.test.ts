@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { orderCode, parseDelivery, parseQuantity } from "@/lib/direct-orders";
+import { orderCode, parseDelivery, parseQuantity, parseStock } from "@/lib/direct-orders";
 import { takesAnyAmount } from "@/lib/payment-link";
 
 const fields = (values: Record<string, string>) => { const fd = new FormData(); for (const [k, v] of Object.entries(values)) fd.set(k, v); return fd; };
@@ -27,4 +27,9 @@ it("sells more than one only where we can set the amount", () => {
   expect(takesAnyAmount("upi://pay?pa=maker@okhdfc", "USD")).toBe(false);
   expect(takesAnyAmount("upi://pay?pa=maker@okhdfc&am=10&sign=abc", "INR")).toBe(false);
   expect(takesAnyAmount("https://rzp.io/l/mug", "INR")).toBe(false);
+});
+
+it("reads stock as a whole number, with empty meaning no limit", () => {
+  expect([null, "", "  ", "0", " 12 ", "9999"].map(parseStock)).toEqual([null, null, null, 0, 12, 9999]);
+  expect(["-1", "2.5", "1e3", "10000", "lots"].map(parseStock)).toEqual([undefined, undefined, undefined, undefined, undefined]);
 });

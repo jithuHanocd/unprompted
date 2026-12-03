@@ -154,6 +154,9 @@ export const listings = pgTable(
     coverPattern: text("cover_pattern"),
     // Where buyers pay the seller directly. Empty on free and demo listings.
     paymentUrl: text("payment_url"),
+    // How many of a physical product there are, counting those already ordered. Null is no limit.
+    // What is left is worked out from the orders (STOCK_LEFT in data.ts), so a declined one goes back by itself.
+    stock: integer("stock"),
     status: text("status", { enum: ["published", "in_review", "sold", "removed", "withdrawn"] })
       .notNull()
       .default("published"),

@@ -6,7 +6,7 @@ import { headers } from "next/headers";
 import { getCurrentUser } from "@/lib/auth";
 import { cashfreeMode, createCashfreeOrder, type CashfreeMode } from "@/lib/cashfree";
 import { CHECKOUT_MINUTES, usesCashfree } from "@/lib/checkout";
-import { COMPLETED_ORDERS } from "@/lib/data";
+import { COMPLETED_ORDERS, getStock } from "@/lib/data";
 import { db, schema } from "@/lib/db";
 import { siteUrl } from "@/lib/format";
 import { parsePhone } from "@/lib/phone";
@@ -67,6 +67,18 @@ export async function startCheckout(_prev: CheckoutState, fd: FormData): Promise
         gt(schema.payments.createdAt, new Date(Date.now() - CHECKOUT_MINUTES * 60_000)),
       )).limit(1);
       if (other) return { message: `Someone else is paying for this exclusive listing right now. If they don't finish, it opens again within ${CHECKOUT_MINUTES} minutes.` };
+    }
+    const { left } = await getStock(listing.id, tx);
+    if (left !== null) {
+      // Others paying right now may take the last ones.
+      const paying = await tx.select({ id: schema.payments.id }).from(schema.payments).where(and(
+        eq(schema.payments.listingId, listing.id),
+        eq(schema.payments.status, "created"),
+        ne(schema.payments.buyerId, user.id),
+        gt(schema.payments.createdAt, new Date(Date.now() - CHECKOUT_MINUTES * 60_000)),
+      ));
+      if (left === 0) return { message: "This is sold out." };
+      if (left <= paying.length) return { message: `Someone else is paying for the last one right now. If they don't finish, it opens again within ${CHECKOUT_MINUTES} minutes.` };
     }
     const shipment = variants.size ? prepareShipment(variants, fd, phone, user.email, listing.currency) : null;
     if (typeof shipment === "string") return { message: shipment };

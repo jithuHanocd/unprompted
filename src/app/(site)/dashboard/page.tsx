@@ -363,7 +363,7 @@ async function Dashboard() {
                         </Link>
                         <div className="text-xs text-muted">{formatDate(l.createdAt)}</div><div className="mt-2 flex flex-wrap gap-3"><Link href={`/listing/${l.slug}/edit`} className="link text-sm">Edit or revise</Link>{["published", "in_review"].includes(l.status) && <WithdrawListing slug={l.slug} />}</div>
                       </td>
-                      <td className={`px-4 py-3 font-semibold ${STATUS[l.status]?.tone}`}>{STATUS[l.status]?.label ?? l.status}</td>
+                      <td className={`px-4 py-3 font-semibold ${STATUS[l.status]?.tone}`}>{STATUS[l.status]?.label ?? l.status}{l.left !== null && <span className="block text-xs font-normal text-muted">{l.left ? `${l.left} left` : "Sold out"}</span>}</td>
                       <td className="px-4 py-3">
                         <AiPill percent={l.aiPercent} tier={l.tier} />
                       </td>

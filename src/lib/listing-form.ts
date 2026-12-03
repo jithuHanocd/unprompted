@@ -6,6 +6,7 @@ import { CURRENCIES, isCurrency, listingPrice, type Currency } from "./currency"
 import { sniffImageType } from "./analysis/media";
 import type { MediaScan } from "./analysis/media";
 import type { ContentKind, Segment } from "./analysis/text";
+import { parseStock, STOCK_HELP } from "./direct-orders";
 import { PAYMENT_LINK_HELP, parsePaymentLink, UPI_NEEDS_RUPEES, upiId } from "./payment-link";
 import { EVIDENCE_KINDS, LEVELS, STAGES, type Disclosure, type Evidence, type EvidenceKind, type Level, type Score } from "./scoring";
 
@@ -39,6 +40,8 @@ export interface ParsedListing {
   priceCents: number;
   currency: Currency;
   paymentUrl: string | null;
+  /** How many of a physical product there are. Null is no limit. */
+  stock: number | null;
   license: LicenseId | "physical";
   aiNotes: string;
   disclosure: Disclosure;
@@ -192,6 +195,9 @@ export async function parseListingForm(fd: FormData, { requireAttestation, keeps
   const license = product?.physical ? "physical" : str(fd, "license");
   if (product && !product.physical && !isLicense(license)) errors.license = "Pick a license.";
 
+  const stock = product?.physical ? parseStock(fd.get("stock")) : null;
+  if (stock === undefined) errors.stock = STOCK_HELP;
+
   const disclosure = parseDisclosure(fd, errors);
   const { evidence, files: evidenceFiles } = await parseEvidence(fd, errors);
   const photos = await parseProductPhotos(fd, savedPhotos, errors);
@@ -221,6 +227,7 @@ export async function parseListingForm(fd: FormData, { requireAttestation, keeps
     priceCents: Math.round(price * 100),
     currency,
     paymentUrl: price > 0 ? paymentUrl : null,
+    stock: stock ?? null,
     license: license as ParsedListing["license"],
     aiNotes,
     disclosure,

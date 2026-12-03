@@ -14,7 +14,7 @@ import { Reveal } from "@/components/Reveal";
 import { EvidenceSource } from "@/components/EvidenceSource";
 import { FlagForm } from "@/components/FlagForm";
 import { JsonLd } from "@/components/JsonLd";
-import { PaymentLinkForm } from "@/components/PaymentForms";
+import { PaymentLinkForm, StockForm } from "@/components/PaymentForms";
 import { CashfreeCheckout } from "@/components/CashfreeCheckout";
 import { fulfillmentVariants, shipsThroughQikink } from "@/lib/qikink";
 import { reportError } from "@/lib/report-error";
@@ -26,9 +26,9 @@ import { getCurrentUser } from "@/lib/auth";
 import { browseHref } from "@/lib/browse";
 import { categoryLabel, isCategory, LICENSES, licenseLabel } from "@/lib/categories";
 import { ListingCard } from "@/components/ListingCard";
-import { getListing, getMerchOrders, getNextOrder, getOrderStatus, getTrackedOrders, hasPendingOrder, salesCount, searchListings, type MerchOrder } from "@/lib/data";
+import { getListing, getMerchOrders, getNextOrder, getOrderStatus, getStock, getTrackedOrders, hasPendingOrder, salesCount, searchListings, type MerchOrder } from "@/lib/data";
 import { formatDate, formatPrice, plural, siteUrl } from "@/lib/format";
-import { orderCode } from "@/lib/direct-orders";
+import { MAX_QUANTITY, orderCode } from "@/lib/direct-orders";
 import { OrderTimeline } from "@/components/OrderTimeline";
 import { DirectPayment } from "@/components/DirectPayment";
 import { WhatsappEnquiry } from "@/components/WhatsappEnquiry";
@@ -97,6 +97,10 @@ async function ListingView({ params, searchParams }: Props) {
   const instantBuy = listing.priceCents === 0 || listing.isDemo;
   const cashfree = usesCashfree(listing);
   const physical = listing.license === "physical";
+  // Null when the seller set no limit.
+  const left = physical ? (await getStock(listing.id)).left : null;
+  const soldOut = left === 0;
+  const max = Math.min(MAX_QUANTITY, left ?? MAX_QUANTITY);
   // The order this buyer is placing. A physical product can be ordered again.
   const next = user && !isOwner ? await getNextOrder(listing, user.id) : null;
   // Follows physical orders the seller delivers, from payment to arrival.
@@ -109,7 +113,7 @@ async function ListingView({ params, searchParams }: Props) {
   const loginHref = user ? undefined : `/login?next=${encodeURIComponent(`/listing/${listing.slug}`)}`;
   const enquire = (merch: boolean) =>
     creator.onWhatsapp ? (
-      <WhatsappEnquiry slug={listing.slug} creatorName={creator.name} main requested={next?.status === "requested"} loginHref={loginHref} quantity={physical ? "ask" : 1} />
+      <WhatsappEnquiry slug={listing.slug} creatorName={creator.name} main requested={next?.status === "requested"} loginHref={loginHref} quantity={physical ? "ask" : 1} max={max} />
     ) : (
       <EnquireToBuy title={listing.title} creatorName={creator.name} merch={merch} />
     );
@@ -121,14 +125,14 @@ async function ListingView({ params, searchParams }: Props) {
       <DirectPayment
         slug={listing.slug} paymentUrl={listing.paymentUrl} priceCents={listing.priceCents} currency={listing.currency}
         sellerName={creator.name} buyerName={user.name} code={orderCode(listing.id, user.id, next.seq)} seq={next.seq}
-        physical={physical} onWhatsapp={creator.onWhatsapp} requested={next.status === "requested"}
+        physical={physical} max={max} onWhatsapp={creator.onWhatsapp} requested={next.status === "requested"}
       />
     </div>
   );
   // Company merchandise has its own "order another". A payment still being checked comes first.
-  const canReorder = listing.status === "published" && !instantBuy && !cashfree && next?.status !== "pending";
+  const canReorder = listing.status === "published" && !soldOut && !instantBuy && !cashfree && next?.status !== "pending";
   const canSeeDeliverable = isOwner || purchased || isAdmin;
-  const showBuyBar = listing.status === "published" && !isOwner && (shipping ? cashfree && variants.length > 0 : !purchased && orderStatus !== "pending");
+  const showBuyBar = listing.status === "published" && !soldOut && !isOwner && (shipping ? cashfree && variants.length > 0 : !purchased && orderStatus !== "pending");
   const { analysis } = listing;
   const evidence = listing.evidence;
   const photos = [...(listing.coverFile ? [listing.coverFile] : []), ...listing.gallery.map(photo => photo.file)];
@@ -149,6 +153,9 @@ async function ListingView({ params, searchParams }: Props) {
         <span className="text-sm text-muted">{plural(sales, "sale")}</span>
       </div>
       <p className="mt-1 text-sm text-ink-soft">{physical ? productLabel(listing.productType, listing.category) : licenseLabel(listing.license)}</p>
+      {left !== null && left <= 5 && listing.status === "published" && (
+        <p className={`mt-1 text-sm font-semibold ${soldOut ? "text-heavy" : "text-assist"}`}>{soldOut ? "Sold out" : `Only ${left} left`}</p>
+      )}
       <div className="mt-4">
         {isOwner ? (
           <>
@@ -156,6 +163,7 @@ async function ListingView({ params, searchParams }: Props) {
             {cashfree ? (
               <p className="mt-3 text-sm text-muted">Buyers pay through Cashfree checkout, and sales appear in <Link href="/admin/merch" className="link">your merch analytics</Link>.</p>
             ) : listing.priceCents > 0 && !listing.isDemo && <PaymentLinkForm slug={listing.slug} current={listing.paymentUrl} />}
+            {physical && !listing.isDemo && <StockForm slug={listing.slug} left={left} />}
           </>
         ) : shipping ? (
           <div className="space-y-4">
@@ -163,6 +171,8 @@ async function ListingView({ params, searchParams }: Props) {
             {merchOrders.length > 0 && <MerchOrders orders={merchOrders} />}
             {listing.status !== "published" ? (
               <p className="rounded-lg bg-paper px-4 py-3 text-sm text-ink-soft">This product is not currently for sale.</p>
+            ) : soldOut ? (
+              <SoldOut creatorName={creator.name} />
             ) : !cashfree || !variants.length ? (
               enquire(true)
             ) : !user ? (
@@ -193,6 +203,8 @@ async function ListingView({ params, searchParams }: Props) {
           <p className="rounded-lg bg-paper px-4 py-3 text-sm text-ink-soft">Sold. This was an exclusive listing.</p>
         ) : listing.status !== "published" ? (
           <p className="rounded-lg bg-paper px-4 py-3 text-sm text-ink-soft">This listing is not currently for sale.</p>
+        ) : soldOut ? (
+          <SoldOut creatorName={creator.name} />
         ) : instantBuy ? (
           <form action={buyListing.bind(null, listing.slug)}>
             <SubmitButton className="btn-accent w-full py-3 text-[15px]" pendingText="Processing…">
@@ -248,7 +260,7 @@ async function ListingView({ params, searchParams }: Props) {
                   "@type": "Offer",
                   price: (listing.priceCents / 100).toFixed(2),
                   priceCurrency: listing.currency,
-                  availability: listing.status === "sold" ? "https://schema.org/SoldOut" : "https://schema.org/InStock",
+                  availability: listing.status === "sold" || soldOut ? "https://schema.org/SoldOut" : "https://schema.org/InStock",
                   url: `${siteUrl()}/listing/${listing.slug}`,
                   seller: { "@type": "Person", name: creator.name, url: `${siteUrl()}/u/${creator.handle}` },
                 },
@@ -489,6 +501,10 @@ async function ListingView({ params, searchParams }: Props) {
       )}
     </>
   );
+}
+
+function SoldOut({ creatorName }: { creatorName: string }) {
+  return <p className="rounded-lg bg-paper px-4 py-3 text-sm text-ink-soft">None left right now. Ask {creatorName.split(" ")[0]} if there will be more.</p>;
 }
 
 // Other work for sale in the same craft, a row that swipes sideways on phones.

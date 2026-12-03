@@ -2,7 +2,6 @@
 
 import { useActionState, useState } from "react";
 import { claimPayment } from "@/app/actions/listings";
-import { MAX_QUANTITY } from "@/lib/direct-orders";
 import { formatPrice } from "@/lib/format";
 import { paymentProvider, takesAnyAmount, upiId, upiPayLink } from "@/lib/payment-link";
 import { keepFields } from "./keepFields";
@@ -14,7 +13,7 @@ import { WhatsappEnquiry } from "./WhatsappEnquiry";
  * their UPI QR code or payment link, then telling them it's paid.
  */
 export function DirectPayment({
-  slug, paymentUrl, priceCents, currency, sellerName, buyerName, code, seq, physical, onWhatsapp, requested,
+  slug, paymentUrl, priceCents, currency, sellerName, buyerName, code, seq, physical, max, onWhatsapp, requested,
 }: {
   slug: string;
   paymentUrl: string;
@@ -25,11 +24,15 @@ export function DirectPayment({
   code: string;
   seq: number;
   physical: boolean;
+  /** The most this buyer can order at once. */
+  max: number;
   onWhatsapp: boolean;
   requested: boolean;
 }) {
   const [state, action, pending] = useActionState(claimPayment, null);
-  const [quantity, setQuantity] = useState(1);
+  const [wanted, setQuantity] = useState(1);
+  // Someone else may have bought some since it was chosen, and the total has to match what is sent.
+  const quantity = Math.max(1, Math.min(wanted, max));
   const [pickup, setPickup] = useState(false);
   const total = formatPrice(priceCents * quantity, currency);
   const upi = upiId(paymentUrl);
@@ -43,7 +46,7 @@ export function DirectPayment({
         <input type="hidden" name="seq" value={seq} />
         {physical && (
           <>
-            {takesAnyAmount(paymentUrl, currency) && <QuantityField value={quantity} onChange={setQuantity} />}
+            {takesAnyAmount(paymentUrl, currency) && <QuantityField value={quantity} max={max} onChange={setQuantity} />}
             <fieldset className="space-y-2">
               <legend className="mb-1 text-sm font-semibold">Where should it go?</legend>
               {!pickup && (
@@ -114,12 +117,13 @@ export function DirectPayment({
   );
 }
 
-export function QuantityField({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+export function QuantityField({ value, max, onChange }: { value: number; max: number; onChange: (n: number) => void }) {
+  if (max <= 1) return <input type="hidden" name="quantity" value={1} />;
   return (
     <label className="flex items-center justify-between gap-4 text-sm font-semibold">
       Quantity
       <select name="quantity" className="field w-24 font-normal" value={value} onChange={(e) => onChange(Number(e.target.value))}>
-        {Array.from({ length: MAX_QUANTITY }, (_, i) => (
+        {Array.from({ length: max }, (_, i) => (
           <option key={i} value={i + 1}>{i + 1}</option>
         ))}
       </select>

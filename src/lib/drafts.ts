@@ -4,7 +4,7 @@ export type DraftPayload = { fields: [string, string][]; files: [string, DraftFi
 export type WorkDraft = { id: string; kind: DraftKind; targetSlug: string; payload: DraftPayload; version: number; updatedAt: string };
 export const EMPTY_DRAFT: DraftPayload = { fields: [], files: [] };
 export const MAX_DRAFT_FILES_BYTES = 4 * 1024 * 1024;
-const FIELD = /^(title|subtitle|category|body|summary|preview|locked|aiNotes|videoUrl|price|currency|paymentUrl|license|cover_theme|cover_pattern|remove_cover|photo_slot|keep_evidence|evidence_kind|evidence_row|evidence_url|evidence_note|workVersion|disclosure_(mode|ideation|creation|refinement|assets))$/;
+const FIELD = /^(title|subtitle|category|body|summary|preview|locked|aiNotes|videoUrl|price|currency|paymentUrl|stock|license|cover_theme|cover_pattern|remove_cover|photo_slot|keep_evidence|evidence_kind|evidence_row|evidence_url|evidence_note|workVersion|disclosure_(mode|ideation|creation|refinement|assets))$/;
 const FILE = /^(cover|gallery|evidence_file_\d+)$/;
 
 /** No attestation, account identifiers, review flags, or action metadata is saved. */

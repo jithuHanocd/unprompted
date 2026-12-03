@@ -22,6 +22,15 @@ export function parseQuantity(raw: FormDataEntryValue | null) {
   return Number.isInteger(n) && n >= 1 && n <= MAX_QUANTITY ? n : null;
 }
 
+/** How many a seller has: null for no limit when left empty, or undefined if it is not a number we take. */
+export function parseStock(raw: FormDataEntryValue | null) {
+  const text = String(raw ?? "").trim();
+  if (!text) return null;
+  return /^\d{1,4}$/.test(text) ? Number(text) : undefined;
+}
+
+export const STOCK_HELP = "Enter a whole number from 0 to 9999, or leave it empty for no limit.";
+
 /** The delivery details as the seller will read them, "" for a pickup, or what's missing. */
 export function parseDelivery(fd: FormData): { address: string } | { message: string } {
   if (fd.get("pickup") === "on") return { address: "" };

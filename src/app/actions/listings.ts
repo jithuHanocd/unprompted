@@ -13,9 +13,9 @@ import { redirect } from "next/navigation";
 import { assess, scoreColumns } from "@/lib/assess";
 import { getCurrentUser } from "@/lib/auth";
 import { sellsThroughCashfree } from "@/lib/checkout";
-import { CLAIM_HOLD_DAYS, claimHoldCutoff, getNextOrder, sellsByEnquiry } from "@/lib/data";
+import { CLAIM_HOLD_DAYS, claimHoldCutoff, getNextOrder, getStock, sellsByEnquiry } from "@/lib/data";
 import { db, schema } from "@/lib/db";
-import { MAX_QUANTITY, orderCode, parseDelivery, parseQuantity, whatsappLink } from "@/lib/direct-orders";
+import { MAX_QUANTITY, orderCode, parseDelivery, parseQuantity, parseStock, STOCK_HELP, whatsappLink } from "@/lib/direct-orders";
 import { escapeHtml, sendEmail } from "@/lib/email";
 import { UNVERIFIED_MESSAGE } from "@/lib/email-verification";
 import { formatPrice, siteUrl } from "@/lib/format";
@@ -99,7 +99,7 @@ export async function updateListing(_previous: CreateState, fd: FormData): Promi
       await tx.update(schema.listings).set({
         productType: v.productType, ...await saveProductPhotos(tx, v.photos),
         title: v.title, category: v.category, summary: v.summary, preview: v.preview, locked: v.locked, aiNotes: v.aiNotes,
-        priceCents: v.priceCents, currency: v.currency, paymentUrl: v.paymentUrl, license: v.license,
+        priceCents: v.priceCents, currency: v.currency, paymentUrl: v.paymentUrl, stock: v.stock, license: v.license,
         coverTheme: parseCoverTheme(fd.get("cover_theme")), coverPattern: parseCoverPattern(fd.get("cover_pattern")),
         disclosure: v.disclosure, ...scoreColumns(result), evidence, evidenceReview: null,
         status: current.status === "removed" || current.status === "in_review" || Boolean(current.moderationReason) || result.score.needsReview ? "in_review" : "published",
@@ -199,6 +199,7 @@ export async function createListing(_prev: CreateState, fd: FormData): Promise<C
       priceCents: v.priceCents,
       currency: v.currency,
       paymentUrl: v.paymentUrl,
+      stock: v.stock,
       license: v.license,
       coverTheme: parseCoverTheme(fd.get("cover_theme")),
       coverPattern: parseCoverPattern(fd.get("cover_pattern")),
@@ -243,6 +244,7 @@ export async function buyListing(slug: string) {
       .for("update");
     if (!listing || listing.status !== "published" || listing.creatorId === user.id) return false;
     if (listing.priceCents > 0 && !listing.isDemo) return false;
+    if ((await getStock(listing.id, tx)).left === 0) return false;
 
     const [order] = await tx
       .insert(schema.orders)
@@ -271,6 +273,10 @@ async function notify(to: string | null, subject: string, lines: string[], path:
     text: `${lines.join("\n\n")}\n\n${link}\n\nUnprompters`,
     html: `${lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("")}<p><a href="${escapeHtml(link)}">${escapeHtml(link)}</a></p><p>Unprompters</p>`,
   });
+}
+
+function stockMessage(left: number) {
+  return left ? `Only ${left} left.` : "This is sold out.";
 }
 
 export type PaymentState = { message?: string; ok?: boolean } | null;
@@ -304,6 +310,8 @@ export async function enquireOnWhatsapp(_prev: WhatsappState, fd: FormData): Pro
   const { listing } = row;
   const quantity = listing.license === "physical" ? parseQuantity(fd.get("quantity")) : 1;
   if (!quantity) return { message: `Choose from 1 to ${MAX_QUANTITY}.` };
+  const { left } = await getStock(listing.id);
+  if (left !== null && quantity > left) return { message: stockMessage(left) };
   const price = formatPrice(listing.priceCents * quantity, listing.currency);
   const item = `${quantity > 1 ? `${quantity} × ` : ""}"${listing.title}"`;
   const { seq } = await getNextOrder(listing, user.id);
@@ -383,6 +391,9 @@ export async function claimPayment(_prev: PaymentState, fd: FormData): Promise<P
     // The page was opened for an order that has since moved on, such as in another tab.
     // Without this, sending the same form twice could place a second order for one payment.
     if (physical && Number(fd.get("seq")) !== next.seq) return { message: "You've already told the seller about this order. Reload the page to see it." };
+    // An order already being checked has its share, and is turned away below.
+    const { left } = next.status === "pending" ? { left: null } : await getStock(listing.id, tx);
+    if (left !== null && quantity > left) return { message: `${stockMessage(left)} If you've paid, ask the seller for a refund.` };
     if (listing.license === "exclusive") {
       // A claim the seller hasn't answered in CLAIM_HOLD_DAYS stops holding the listing.
       const [other] = await tx
@@ -609,6 +620,32 @@ export async function markDelivered(fd: FormData) {
   );
   revalidatePath("/dashboard");
   revalidatePath(`/listing/${row.slug}`);
+}
+
+/** The seller says how many they have left. Orders already placed are counted on top. */
+export async function updateStock(_prev: PaymentState, fd: FormData): Promise<PaymentState> {
+  const user = await getCurrentUser();
+  if (!user) return { message: "Your session expired. Log in again." };
+  const slug = String(fd.get("slug") ?? "");
+  const left = parseStock(fd.get("stock"));
+  if (left === undefined) return { message: STOCK_HELP };
+
+  // Locked so an order placed at the same moment is counted once.
+  const saved = await db.transaction(async (tx) => {
+    const [listing] = await tx
+      .select({ id: schema.listings.id })
+      .from(schema.listings)
+      .where(and(eq(schema.listings.slug, slug), eq(schema.listings.creatorId, user.id), eq(schema.listings.license, "physical")))
+      .for("update");
+    if (!listing) return false;
+    const { taken } = await getStock(listing.id, tx);
+    await tx.update(schema.listings).set({ stock: left === null ? null : left + taken }).where(eq(schema.listings.id, listing.id));
+    return true;
+  });
+  if (!saved) return { message: "This isn't your listing." };
+  revalidatePath(`/listing/${slug}`);
+  revalidatePath("/dashboard");
+  return { ok: true, message: left === null ? "Saved. There's no limit now." : left ? `Saved. Buyers can order ${left}.` : "Saved. It shows as sold out." };
 }
 
 export async function updatePaymentLink(_prev: PaymentState, fd: FormData): Promise<PaymentState> {

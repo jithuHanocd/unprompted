@@ -33,9 +33,9 @@ vi.mock("@/lib/email", () => ({ sendEmail: async () => true, escapeHtml: (s: str
 import { db, schema, closeDb } from "@/lib/db";
 import { openWorkDraft, saveWorkDraft } from "@/app/actions/drafts";
 import { createPost, updatePost } from "@/app/actions/posts";
-import { buyListing, claimPayment, createListing, enquireOnWhatsapp, markDelivered, reviewOrder, shipOrder, updateListing, withdrawListing } from "@/app/actions/listings";
+import { buyListing, claimPayment, createListing, enquireOnWhatsapp, markDelivered, reviewOrder, shipOrder, updateListing, updateStock, withdrawListing } from "@/app/actions/listings";
 import { reviewProcessEvidence } from "@/app/actions/admin";
-import { getCreator, getDashboard, getMerchOrders, getMerchSales, getOrderStatus, getTrackedOrders, salesCount, searchListings } from "@/lib/data";
+import { getCreator, getDashboard, getMerchOrders, getMerchSales, getOrderStatus, getStock, getTrackedOrders, salesCount, searchListings } from "@/lib/data";
 import { deleteAccount, soldListingCount } from "@/lib/account-deletion";
 import { deleteMyAccount } from "@/app/actions/account";
 import { clearLimits } from "@/lib/rate-limit";
@@ -407,6 +407,77 @@ describe.skipIf(!configured)("publishing against isolated PostgreSQL", () => {
     session.id = creator;
     await reviewOrder(send({ id: String(second.id), decision: "declined" }));
     expect((await rows())[1]).toMatchObject({ seq: 2, status: "declined", deliveryAddress: "" });
+  });
+
+  it("never lets buyers order more than the seller has", async () => {
+    const send = (fields: Record<string, string>) => { const fd = new FormData(); for (const [k, v] of Object.entries(fields)) fd.set(k, v); return fd; };
+    const publish = async (fields: Record<string, string>) => {
+      const fd = form("listing"); for (const [k, v] of Object.entries(fields)) fd.set(k, v);
+      session.id = creator;
+      await expect(createListing(null, fd)).rejects.toThrow("REDIRECT:");
+      return (await db.select().from(schema.listings).where(eq(schema.listings.title, fields.title)))[0];
+    };
+    const bad = form("listing"); bad.set("title", "Bad stock"); bad.set("category", "homeware"); bad.set("stock", "some");
+    expect(await createListing(null, bad)).toMatchObject({ errors: { stock: expect.any(String) } });
+    // A download has no stock, whatever was sent.
+    expect((await publish({ title: "Stockless drawing", stock: "3" })).stock).toBeNull();
+
+    const pot = await publish({ title: "Three pots", category: "homeware", price: "500", paymentUrl: "maker@okhdfc", stock: "3" });
+    expect(pot.stock).toBe(3);
+    const stock = () => getStock(pot.id);
+    const card = async () => (await searchListings({})).find((l) => l.id === pot.id);
+    const orders = () => db.select().from(schema.orders).where(eq(schema.orders.listingId, pot.id)).orderBy(schema.orders.seq);
+    const claim = { slug: pot.slug, seq: "1", quantity: "2", reference: "UTR1", pickup: "on" };
+    await clearLimits(`claim:user:${other}`);
+
+    session.id = other;
+    expect(await claimPayment(null, send({ ...claim, quantity: "4" }))).toMatchObject({ message: expect.stringContaining("Only 3 left") });
+    // Asking on WhatsApp holds nothing, but can't ask for more than there are.
+    try {
+      await db.update(schema.users).set({ whatsapp: "+10000000000" }).where(eq(schema.users.id, creator));
+      expect(await enquireOnWhatsapp(null, send({ slug: pot.slug, quantity: "4" }))).toMatchObject({ message: "Only 3 left." });
+      expect(await enquireOnWhatsapp(null, send({ slug: pot.slug, quantity: "3" }))).toHaveProperty("url");
+    } finally { await db.update(schema.users).set({ whatsapp: null }).where(eq(schema.users.id, creator)); }
+    expect(await stock()).toMatchObject({ left: 3, taken: 0 });
+
+    // A payment being checked holds them, and declining it puts them back.
+    await expect(claimPayment(null, send(claim))).rejects.toThrow("REDIRECT:");
+    expect(await stock()).toMatchObject({ left: 1, taken: 2 });
+    const [first] = await orders();
+    session.id = creator;
+    await reviewOrder(send({ id: String(first.id), decision: "declined" }));
+    expect(await stock()).toMatchObject({ left: 3, taken: 0 });
+
+    session.id = other;
+    await expect(claimPayment(null, send(claim))).rejects.toThrow("REDIRECT:");
+    session.id = creator;
+    await reviewOrder(send({ id: String(first.id), decision: "paid" }));
+    expect((await card())?.soldOut).toBe(false);
+    session.id = other;
+    await expect(claimPayment(null, send({ ...claim, seq: "2", quantity: "1" }))).rejects.toThrow("REDIRECT:");
+    expect(await stock()).toMatchObject({ left: 0, taken: 3 });
+    expect((await card())?.soldOut).toBe(true);
+    const [, second] = await orders();
+    session.id = creator;
+    await reviewOrder(send({ id: String(second.id), decision: "paid" }));
+    session.id = other;
+    expect(await claimPayment(null, send({ ...claim, seq: "3", quantity: "1" }))).toMatchObject({ message: expect.stringContaining("sold out") });
+
+    // Only the seller restocks, and what they type is on top of what is already ordered.
+    expect(await updateStock(null, send({ slug: pot.slug, stock: "5" }))).not.toHaveProperty("ok");
+    session.id = creator;
+    expect(await updateStock(null, send({ slug: pot.slug, stock: "-1" }))).not.toHaveProperty("ok");
+    expect(await updateStock(null, send({ slug: pot.slug, stock: "5" }))).toHaveProperty("ok", true);
+    expect(await stock()).toMatchObject({ left: 5, taken: 3 });
+    expect((await getDashboard(creator)).listings.find((l) => l.id === pot.id)?.left).toBe(5);
+    expect(await updateStock(null, send({ slug: pot.slug, stock: "" }))).toHaveProperty("ok", true);
+    expect((await stock()).left).toBeNull();
+
+    // A free one runs out too.
+    const postcard = await publish({ title: "Free postcard", category: "homeware", stock: "0" });
+    session.id = other;
+    await expect(buyListing(postcard.slug)).rejects.toThrow(/REDIRECT:\/listing\/[^?]+$/);
+    expect(await getOrderStatus(postcard.id, other)).toBeNull();
   });
 
   it("restores product photos from a draft and applies a new cover and mixed photo order on edit", async () => {

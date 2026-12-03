@@ -33,6 +33,32 @@ const PUBLIC_STATUSES = ["published", "sold"] as const;
 // Orders that count as sales and unlock the work.
 export const COMPLETED_ORDERS = ["demo", "paid"] as const;
 
+/**
+ * How long a buyer's payment claim holds an exclusive listing, or stock, for them. A seller
+ * who never answers would otherwise keep it off the market for good; after this,
+ * other buyers can claim it too, and whichever claim the seller confirms wins.
+ */
+export const CLAIM_HOLD_DAYS = 7;
+
+export function claimHoldCutoff() {
+  return new Date(Date.now() - CLAIM_HOLD_DAYS * 24 * 60 * 60 * 1000);
+}
+
+/**
+ * How many of a listing are spoken for: paid orders, recent payment claims, and repeat
+ * Cashfree purchases, which are payments without an order. WhatsApp requests hold nothing.
+ * Explicit table names, since drizzle leaves single-table columns unqualified.
+ */
+const STOCK_TAKEN = sql`(
+  coalesce((select sum(o.quantity) from orders o where o.listing_id = "listings"."id"
+    and (o.status in ('paid', 'demo') or (o.status = 'pending' and o.created_at > now() - make_interval(days => ${CLAIM_HOLD_DAYS}::int)))), 0)
+  + (select count(*) from payments p where p.listing_id = "listings"."id" and p.status = 'paid'
+    and not exists (select 1 from orders o where o.listing_id = p.listing_id and o.payment_reference = p.provider_order_id))
+)::int`;
+
+/** How many are left to order, or null when the seller set no limit. */
+const STOCK_LEFT = sql<number | null>`case when "listings"."stock" is null then null else greatest("listings"."stock" - ${STOCK_TAKEN}, 0) end`;
+
 const cardFields = {
   id: listings.id,
   slug: listings.slug,
@@ -51,6 +77,7 @@ const cardFields = {
   tier: listings.tier,
   processVerified: listings.processVerified,
   status: listings.status,
+  soldOut: sql<boolean>`coalesce(${STOCK_LEFT} = 0, false)`,
   isDemo: listings.isDemo,
   featuredAt: listings.featuredAt,
   createdAt: listings.createdAt,
@@ -207,15 +234,10 @@ export async function getTrackedOrders(listingId: number, buyerId: number) {
     .limit(5);
 }
 
-/**
- * How long a buyer's payment claim holds an exclusive listing for them. A seller
- * who never answers would otherwise keep it off the market for good; after this,
- * other buyers can claim it too, and whichever claim the seller confirms wins.
- */
-export const CLAIM_HOLD_DAYS = 7;
-
-export function claimHoldCutoff() {
-  return new Date(Date.now() - CLAIM_HOLD_DAYS * 24 * 60 * 60 * 1000);
+/** How many of a listing a buyer could order now, or null for no limit. Pass the transaction that locked the listing to act on it. */
+export async function getStock(listingId: number, store: Pick<typeof db, "select"> = db) {
+  const [row] = await store.select({ left: STOCK_LEFT, taken: sql<number>`${STOCK_TAKEN}` }).from(listings).where(eq(listings.id, listingId)).limit(1);
+  return row ?? { left: null, taken: 0 };
 }
 
 /** True when an exclusive listing is spoken for while its seller checks a recent payment. */
@@ -368,6 +390,7 @@ export async function getDashboard(userId: number) {
       priceCents: listings.priceCents,
       currency: listings.currency,
       createdAt: listings.createdAt,
+      left: STOCK_LEFT,
       // Explicit table names: without a join drizzle leaves columns unqualified,
       // so "listing_id" = "id" would compare two columns of orders.
       sales: sql<number>`(select count(*)::int from orders o where o.listing_id = "listings"."id" and o.status in ('demo', 'paid'))`,

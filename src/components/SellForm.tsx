@@ -153,6 +153,13 @@ export function SellForm({ defaultCategory, defaultAi, listing, gatewayCheckout 
             </div>
           )}
 
+          <div hidden={!physical}>
+            <label htmlFor="stock" className="label">How many do you have? (optional)</label>
+            <input id="stock" name="stock" inputMode="numeric" maxLength={4} disabled={!physical} className="field" defaultValue={draft?.value("stock") ?? listing?.stock ?? ""} />
+            <p className="hint">Put 1 for a one-off piece. Buyers can&apos;t order more than you have, and you can change it later. Leave it empty if you make them to order.</p>
+            <FieldError errors={errors} name="stock" />
+          </div>
+
           <div hidden={!product || physical}>
             <label htmlFor="license" className="label">License</label>
             <select id="license" name="license" className="field" disabled={!product || physical}

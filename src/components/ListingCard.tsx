@@ -18,15 +18,15 @@ export function ListingCard({ listing }: { listing: ListingCardData }) {
         <div className="absolute left-3 top-3 rounded-[6px] bg-card/90 px-1.5 py-1 backdrop-blur-sm">
           <TierStamp tier={listing.tier} size="sm" />
         </div>
-        {listing.status === "sold" && (
-          <span className="absolute right-3 top-3 rounded-full bg-ink px-2.5 py-1 text-[11px] font-semibold text-paper">Sold</span>
+        {(listing.status === "sold" || listing.soldOut) && (
+          <span className="absolute right-3 top-3 rounded-full bg-ink px-2.5 py-1 text-[11px] font-semibold text-paper">{listing.status === "sold" ? "Sold" : "Sold out"}</span>
         )}
       </div>
       <div className="flex flex-1 flex-col p-4">
         <div className="flex items-center gap-2">
           <span className="eyebrow">{productLabel(listing.productType, listing.category)}</span>
           {listing.isDemo && <span className="rounded bg-line/70 px-1.5 text-[10px] font-semibold text-muted">DEMO</span>}
-          {listing.priceCents > 0 && listing.status !== "sold" && <span className="ml-auto text-xs font-medium text-muted">For sale</span>}
+          {listing.priceCents > 0 && listing.status !== "sold" && !listing.soldOut && <span className="ml-auto text-xs font-medium text-muted">For sale</span>}
         </div>
         <h3 className="mt-1.5 text-lg font-medium leading-snug text-ink group-hover:text-accent">{listing.title}</h3>
         <p className="mt-1 text-sm text-muted">

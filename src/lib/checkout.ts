@@ -91,7 +91,7 @@ export async function settleCashfreeOrder(orderId: string, options: { revalidate
       .insert(schema.orders)
       .values({ listingId: listing.id, buyerId: locked.buyerId, amountCents: locked.amountCents, currency: locked.currency, status: "paid", paymentReference: orderId })
       .onConflictDoUpdate({
-        target: [schema.orders.listingId, schema.orders.buyerId],
+        target: [schema.orders.listingId, schema.orders.buyerId, schema.orders.seq],
         set: { status: "paid", amountCents: locked.amountCents, currency: locked.currency, paymentReference: orderId, createdAt: new Date() },
         // A buyer who already owns it has paid twice.
         setWhere: ne(schema.orders.status, "paid"),

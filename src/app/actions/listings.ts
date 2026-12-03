@@ -13,16 +13,16 @@ import { redirect } from "next/navigation";
 import { assess, scoreColumns } from "@/lib/assess";
 import { getCurrentUser } from "@/lib/auth";
 import { sellsThroughCashfree } from "@/lib/checkout";
-import { CLAIM_HOLD_DAYS, claimHoldCutoff, sellsByEnquiry } from "@/lib/data";
+import { CLAIM_HOLD_DAYS, claimHoldCutoff, getNextOrder, sellsByEnquiry } from "@/lib/data";
 import { db, schema } from "@/lib/db";
-import { orderCode, whatsappLink } from "@/lib/direct-orders";
+import { MAX_QUANTITY, orderCode, parseDelivery, parseQuantity, whatsappLink } from "@/lib/direct-orders";
 import { escapeHtml, sendEmail } from "@/lib/email";
 import { UNVERIFIED_MESSAGE } from "@/lib/email-verification";
 import { formatPrice, siteUrl } from "@/lib/format";
 import { announce } from "@/lib/indexnow";
 import { MAX_EVIDENCE, parseListingForm, UNREADABLE_EVIDENCE, UNREADABLE_IMAGE, type CreateState, type PreviewState } from "@/lib/listing-form";
 import { COURIERS, parseTrackingNumber } from "@/lib/order-tracking";
-import { PAYMENT_LINK_HELP, parsePaymentLink, UPI_NEEDS_RUPEES, upiId } from "@/lib/payment-link";
+import { PAYMENT_LINK_HELP, parsePaymentLink, takesAnyAmount, UPI_NEEDS_RUPEES, upiId } from "@/lib/payment-link";
 import { withinLimit } from "@/lib/rate-limit";
 import { track } from "@/lib/track";
 import { deleteUploads, saveEvidenceFiles, saveUpload, saveWithUploads } from "@/lib/uploads";
@@ -247,7 +247,7 @@ export async function buyListing(slug: string) {
     const [order] = await tx
       .insert(schema.orders)
       .values({ listingId: listing.id, buyerId: user.id, amountCents: listing.priceCents, currency: listing.currency, status: listing.isDemo ? "demo" : "paid", paidAt: new Date() })
-      // Already bought by this user (orders_listing_buyer_idx).
+      // Already bought by this user (orders_listing_buyer_seq_idx).
       .onConflictDoNothing()
       .returning({ id: schema.orders.id });
     if (!order) return false;
@@ -302,12 +302,16 @@ export async function enquireOnWhatsapp(_prev: WhatsappState, fd: FormData): Pro
   }
 
   const { listing } = row;
-  const price = formatPrice(listing.priceCents, listing.currency);
-  const terms = { amountCents: listing.priceCents, currency: listing.currency };
-  const code = orderCode(listing.id, user.id);
+  const quantity = listing.license === "physical" ? parseQuantity(fd.get("quantity")) : 1;
+  if (!quantity) return { message: `Choose from 1 to ${MAX_QUANTITY}.` };
+  const price = formatPrice(listing.priceCents * quantity, listing.currency);
+  const item = `${quantity > 1 ? `${quantity} × ` : ""}"${listing.title}"`;
+  const { seq } = await getNextOrder(listing, user.id);
+  const terms = { amountCents: listing.priceCents * quantity, currency: listing.currency, quantity };
+  const code = orderCode(listing.id, user.id, seq);
   const [added] = await db
     .insert(schema.orders)
-    .values({ listingId: listing.id, buyerId: user.id, ...terms, status: "requested" })
+    .values({ listingId: listing.id, buyerId: user.id, seq, ...terms, status: "requested" })
     .onConflictDoNothing()
     .returning({ id: schema.orders.id });
   if (added) {
@@ -316,7 +320,7 @@ export async function enquireOnWhatsapp(_prev: WhatsappState, fd: FormData): Pro
       row.sellerEmail,
       `Order request for "${listing.title}"`,
       [
-        `${user.name} (@${user.handle}) wants to buy "${listing.title}" for ${price}, and is messaging you on WhatsApp.`,
+        `${user.name} (@${user.handle}) wants to buy ${item} for ${price}, and is messaging you on WhatsApp.`,
         `Order number: ${code}`,
         "Once the money arrives, mark the order as paid on your dashboard.",
       ],
@@ -327,7 +331,7 @@ export async function enquireOnWhatsapp(_prev: WhatsappState, fd: FormData): Pro
     await db
       .update(schema.orders)
       .set({ ...terms, status: "requested", paymentReference: "", createdAt: new Date() })
-      .where(and(eq(schema.orders.listingId, listing.id), eq(schema.orders.buyerId, user.id), inArray(schema.orders.status, ["requested", "declined"])));
+      .where(and(eq(schema.orders.listingId, listing.id), eq(schema.orders.buyerId, user.id), eq(schema.orders.seq, seq), inArray(schema.orders.status, ["requested", "declined"])));
   }
   revalidatePath("/dashboard");
 
@@ -335,7 +339,7 @@ export async function enquireOnWhatsapp(_prev: WhatsappState, fd: FormData): Pro
     url: whatsappLink(
       row.whatsapp,
       [
-        `Hi ${row.sellerName.split(" ")[0]}, I'd like to buy "${listing.title}" (${price}).`,
+        `Hi ${row.sellerName.split(" ")[0]}, I'd like to buy ${item} (${price}).`,
         `Order number: ${code}`,
         ...(listing.license === "physical" ? ["Size or option: ", "Deliver to: "] : []),
         `${siteUrl()}/listing/${listing.slug}`,
@@ -370,6 +374,15 @@ export async function claimPayment(_prev: PaymentState, fd: FormData): Promise<P
       return { message: "This listing isn't available to buy." };
     }
     if (fulfillmentVariants(listing).size) return { message: "Use this product’s shipping checkout." };
+    const physical = listing.license === "physical";
+    const quantity = physical ? parseQuantity(fd.get("quantity")) : 1;
+    if (!quantity || (quantity > 1 && !takesAnyAmount(listing.paymentUrl, listing.currency))) return { message: "That quantity isn't available here." };
+    const delivery = physical ? parseDelivery(fd) : { address: "" };
+    if ("message" in delivery) return { message: delivery.message };
+    const next = await getNextOrder(listing, user.id, tx);
+    // The page was opened for an order that has since moved on, such as in another tab.
+    // Without this, sending the same form twice could place a second order for one payment.
+    if (physical && Number(fd.get("seq")) !== next.seq) return { message: "You've already told the seller about this order. Reload the page to see it." };
     if (listing.license === "exclusive") {
       // A claim the seller hasn't answered in CLAIM_HOLD_DAYS stops holding the listing.
       const [other] = await tx
@@ -390,19 +403,20 @@ export async function claimPayment(_prev: PaymentState, fd: FormData): Promise<P
         };
       }
     }
+    const terms = { amountCents: listing.priceCents * quantity, currency: listing.currency, quantity, deliveryAddress: delivery.address, status: "pending" as const, paymentReference: reference };
     const [order] = await tx
       .insert(schema.orders)
-      .values({ listingId: listing.id, buyerId: user.id, amountCents: listing.priceCents, currency: listing.currency, status: "pending", paymentReference: reference })
+      .values({ listingId: listing.id, buyerId: user.id, seq: next.seq, ...terms })
       // A declined buyer can try again, and a WhatsApp request becomes a payment to check. Anything else already stands. The claim's
       // date restarts, since it's what the hold on an exclusive listing counts from.
       .onConflictDoUpdate({
-        target: [schema.orders.listingId, schema.orders.buyerId],
-        set: { status: "pending", amountCents: listing.priceCents, currency: listing.currency, paymentReference: reference, createdAt: new Date() },
+        target: [schema.orders.listingId, schema.orders.buyerId, schema.orders.seq],
+        set: { ...terms, createdAt: new Date() },
         setWhere: inArray(schema.orders.status, ["declined", "requested"]),
       })
       .returning({ id: schema.orders.id });
     if (!order) return { message: "You've already told the seller about this order." };
-    return { title: listing.title, creatorId: listing.creatorId, listingId: listing.id, category: listing.category, amountCents: listing.priceCents, currency: listing.currency };
+    return { title: listing.title, creatorId: listing.creatorId, listingId: listing.id, category: listing.category, amountCents: terms.amountCents, currency: listing.currency, seq: next.seq, quantity, physical };
   });
   if (result.message) return { message: result.message };
   track(user, "checkout_started", { method: "payment_link", listing_id: result.listingId, category: result.category, amount: result.amountCents! / 100, currency: result.currency });
@@ -412,7 +426,14 @@ export async function claimPayment(_prev: PaymentState, fd: FormData): Promise<P
     await notify(
       seller.email,
       `Check a payment for "${result.title}"`,
-      [`${user.name} (@${user.handle}) says they've paid for "${result.title}".`, `Order number: ${orderCode(result.listingId!, user.id)}`, `Their payment reference: ${reference}`, "Check that the money arrived, then mark the order as paid on your dashboard to unlock the work for them."],
+      [
+        `${user.name} (@${user.handle}) says they've paid ${formatPrice(result.amountCents!, result.currency!)} for ${result.quantity! > 1 ? `${result.quantity} × ` : ""}"${result.title}".`,
+        `Order number: ${orderCode(result.listingId!, user.id, result.seq)}`,
+        `Their payment reference: ${reference}`,
+        result.physical
+          ? "Check that the money arrived, then mark the order as paid on your dashboard. Their delivery details are there too."
+          : "Check that the money arrived, then mark the order as paid on your dashboard to unlock the work for them.",
+      ],
       "/dashboard",
     );
   }
@@ -447,7 +468,8 @@ export async function reviewOrder(fd: FormData) {
 
     const [order] = await tx
       .update(schema.orders)
-      .set({ status: decision, paidAt: decision === "paid" ? new Date() : null })
+      // A declined order has nothing to deliver, so its address goes.
+      .set(decision === "paid" ? { status: decision, paidAt: new Date() } : { status: decision, paidAt: null, deliveryAddress: "" })
       .where(and(eq(schema.orders.id, id), inArray(schema.orders.status, ["pending", "requested"])))
       .returning({ buyerId: schema.orders.buyerId });
     if (!order) return null;
@@ -571,7 +593,8 @@ export async function markDelivered(fd: FormData) {
   if (!bySeller && row.order.buyerId !== user.id) return;
   const [updated] = await db
     .update(schema.orders)
-    .set({ deliveredAt: new Date() })
+    // The seller doesn't need the address any more.
+    .set({ deliveredAt: new Date(), deliveryAddress: "" })
     .where(and(eq(schema.orders.id, row.order.id), isNull(schema.orders.deliveredAt)))
     .returning({ id: schema.orders.id });
   if (!updated) return;

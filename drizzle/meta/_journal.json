@@ -190,6 +190,13 @@
       "when": 1796277968951,
       "tag": "0026_order_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796279130433,
+      "tag": "0027_order_quantity_address",
+      "breakpoints": true
     }
   ]
 }

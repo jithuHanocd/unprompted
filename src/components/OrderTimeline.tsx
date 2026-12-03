@@ -5,14 +5,14 @@ import { COURIERS, orderTimeline, type TrackedOrder } from "@/lib/order-tracking
 import { SubmitButton } from "./SubmitButton";
 
 /** Where a buyer's physical order has got to, one step under another. */
-export function OrderTimeline({ order, code, sellerName }: { order: TrackedOrder & { id: number; courier: string; trackingNumber: string }; code: string; sellerName: string }) {
+export function OrderTimeline({ order, code, sellerName }: { order: TrackedOrder & { id: number; quantity: number; courier: string; trackingNumber: string }; code: string; sellerName: string }) {
   const steps = orderTimeline(order);
   const next = steps.findIndex((step) => !step.done);
   const courier = COURIERS[order.courier];
   return (
     <div className="rounded-lg bg-paper px-4 py-4 text-sm">
       <p className="flex items-baseline justify-between gap-3">
-        <span className="font-semibold text-ink">Your order</span>
+        <span className="font-semibold text-ink">Your order{order.quantity > 1 && ` of ${order.quantity}`}</span>
         <span className="text-xs text-muted tabular-nums">{code}</span>
       </p>
       <ol className="mt-4">

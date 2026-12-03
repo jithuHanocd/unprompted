@@ -1,17 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { enquireOnWhatsapp } from "@/app/actions/listings";
+import { QuantityField } from "./DirectPayment";
 import { keepFields } from "./keepFields";
 
 /**
  * Saves an order request, then opens WhatsApp with the message typed out.
  * `loginHref` is set when nobody is logged in, and replaces the button with a link.
+ * `quantity` is how many the form around it asks for, or "ask" to ask here.
  * `main` makes it the listing's main button, for sellers with no payment link.
  */
-export function WhatsappEnquiry({ slug, creatorName, main, requested, loginHref }: { slug: string; creatorName: string; main: boolean; requested: boolean; loginHref?: string }) {
+export function WhatsappEnquiry({ slug, creatorName, main, requested, loginHref, quantity = 1 }: { slug: string; creatorName: string; main: boolean; requested: boolean; loginHref?: string; quantity?: number | "ask" }) {
   const [state, action, pending] = useActionState(enquireOnWhatsapp, null);
+  const [asked, setAsked] = useState(1);
   const firstName = creatorName.split(" ")[0];
   const look = `${main ? "btn-accent py-3 text-[15px]" : "btn-ghost"} block w-full text-center`;
 
@@ -30,6 +33,7 @@ export function WhatsappEnquiry({ slug, creatorName, main, requested, loginHref 
   return (
     <form action={action} onSubmit={keepFields(action)}>
       <input type="hidden" name="slug" value={slug} />
+      {quantity === "ask" ? <div className="mb-3"><QuantityField value={asked} onChange={setAsked} /></div> : <input type="hidden" name="quantity" value={quantity} />}
       {state?.url ? (
         <p role="status" className="rounded-lg bg-paper px-4 py-3 text-sm text-ink-soft">
           <strong className="text-ink">Your request is saved.</strong> If WhatsApp didn&apos;t open,{" "}

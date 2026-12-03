@@ -1,0 +1,30 @@
+import { expect, it } from "vitest";
+import { orderCode, parseDelivery, parseQuantity } from "@/lib/direct-orders";
+import { takesAnyAmount } from "@/lib/payment-link";
+
+const fields = (values: Record<string, string>) => { const fd = new FormData(); for (const [k, v] of Object.entries(values)) fd.set(k, v); return fd; };
+
+it("numbers repeat orders without changing first orders' numbers", () => {
+  expect(orderCode(77, 59)).toBe("UNP-77-59");
+  expect(orderCode(77, 59, 1)).toBe("UNP-77-59");
+  expect(orderCode(77, 59, 2)).toBe("UNP-77-59-2");
+});
+
+it("takes whole quantities from 1 to 10, and one when nothing is said", () => {
+  expect([null, "", "1", "10"].map(parseQuantity)).toEqual([1, 1, 1, 10]);
+  expect(["0", "-1", "11", "2.5", "lots"].map(parseQuantity)).toEqual([null, null, null, null, null]);
+});
+
+it("keeps delivery details readable and asks for what's missing", () => {
+  const details = { deliveryName: "  Asha   K ", deliveryPhone: "+91 00000 00000", deliveryAddress: "1 Test Street\r\n\r\nPune 411001" };
+  expect(parseDelivery(fields(details))).toEqual({ address: "Asha K\n1 Test Street\nPune 411001\nPhone: +91 00000 00000" });
+  expect(parseDelivery(fields({ ...details, pickup: "on" }))).toEqual({ address: "" });
+  expect(parseDelivery(fields({}))).toHaveProperty("message");
+});
+
+it("sells more than one only where we can set the amount", () => {
+  expect(takesAnyAmount("upi://pay?pa=maker@okhdfc", "INR")).toBe(true);
+  expect(takesAnyAmount("upi://pay?pa=maker@okhdfc", "USD")).toBe(false);
+  expect(takesAnyAmount("upi://pay?pa=maker@okhdfc&am=10&sign=abc", "INR")).toBe(false);
+  expect(takesAnyAmount("https://rzp.io/l/mug", "INR")).toBe(false);
+});

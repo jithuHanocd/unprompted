@@ -147,7 +147,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             The <strong className="text-ink">seller you buy from</strong>: when you tell them you&apos;ve paid, they see your
-            name, profile handle and the payment reference you give them, but not your email address.
+            name, profile handle and the payment reference you give them, but not your email address. For a physical
+            product they also see the delivery name, phone number and address you enter, unless you collect it.
           </li>
           <li>
             <strong className="text-ink">WhatsApp orders</strong>: if a seller adds a WhatsApp number, logged-in members who
@@ -186,7 +187,9 @@ export default function PrivacyPage() {
           Two things stay. A listing someone bought stays available to its buyers, withdrawn from sale, because they paid
           for it. And records of sales and purchases (the work, amount, date and payment reference) stay for the other person
           and for tax law, under &ldquo;Deleted account&rdquo; with no name or contact details, for as long as the law
-          requires. A delivery address for merchandise is kept only until the order reaches our print partner. Copies in our
+          requires. A delivery address for merchandise is kept only until the order reaches our print partner.
+          One you give a seller is deleted when the order is marked delivered or declined, or when either of you deletes
+          your account. Copies in our
           providers&apos; backups and logs expire on their own within 30 days.
         </p>
       </Section>

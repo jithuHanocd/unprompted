@@ -136,7 +136,7 @@ async function Dashboard() {
                     {o.title}
                   </Link>
                   <p className="text-sm text-ink-soft">
-                    {formatPrice(o.amountCents, o.currency)} from{" "}
+                    {o.quantity > 1 && `${o.quantity} for `}{formatPrice(o.amountCents, o.currency)} from{" "}
                     <Link href={`/u/${o.buyerHandle}`} className="link">
                       {o.buyerName}
                     </Link>{" "}
@@ -144,8 +144,9 @@ async function Dashboard() {
                   </p>
                   <p className="mt-1 break-words text-sm text-ink-soft">
                     Payment reference: <strong className="text-ink">{o.reference}</strong>
-                    {" · "}Order {orderCode(o.listingId, o.buyerId)}
+                    {" · "}Order {orderCode(o.listingId, o.buyerId, o.seq)}
                   </p>
+                  {o.physical && <DeliverTo address={o.deliveryAddress} />}
                 </div>
                 <form action={reviewOrder} className="flex items-center gap-3">
                   <input type="hidden" name="id" value={o.id} />
@@ -176,14 +177,14 @@ async function Dashboard() {
                     {o.title}
                   </Link>
                   <p className="text-sm text-ink-soft">
-                    {formatPrice(o.amountCents, o.currency)} from{" "}
+                    {o.quantity > 1 && `${o.quantity} for `}{formatPrice(o.amountCents, o.currency)} from{" "}
                     <Link href={`/u/${o.buyerHandle}`} className="link">
                       {o.buyerName}
                     </Link>{" "}
                     · {formatDate(o.createdAt)}
                   </p>
                   <p className="mt-1 text-sm text-ink-soft">
-                    Order <strong className="text-ink">{orderCode(o.listingId, o.buyerId)}</strong>
+                    Order <strong className="text-ink">{orderCode(o.listingId, o.buyerId, o.seq)}</strong>
                   </p>
                 </div>
                 <form action={reviewOrder} className="flex items-center gap-3">
@@ -215,15 +216,16 @@ async function Dashboard() {
                     {o.title}
                   </Link>
                   <p className="text-sm text-ink-soft">
-                    {formatPrice(o.amountCents, o.currency)} from{" "}
+                    {o.quantity > 1 && `${o.quantity} for `}{formatPrice(o.amountCents, o.currency)} from{" "}
                     <Link href={`/u/${o.buyerHandle}`} className="link">
                       {o.buyerName}
                     </Link>{" "}
-                    · Order {orderCode(o.listingId, o.buyerId)}
+                    · Order {orderCode(o.listingId, o.buyerId, o.seq)}
                   </p>
                   <p className={`mt-1 text-sm font-semibold ${o.shippedAt ? "text-human" : "text-assist"}`}>
                     {o.shippedAt ? `Shipped ${formatDate(o.shippedAt)}` : "Paid, not shipped yet"}
                   </p>
+                  <DeliverTo address={o.deliveryAddress} />
                 </div>
                 <ShipOrderForm id={o.id} shipped={Boolean(o.shippedAt)} courier={o.courier} trackingNumber={o.trackingNumber} />
                 {/* Can't be undone, so it takes two taps. */}
@@ -396,10 +398,10 @@ async function Dashboard() {
         ) : (
           <ul className="mt-4 grid gap-3 sm:grid-cols-2">
             {data.purchases.map((p) => (
-              <li key={p.slug}>
+              <li key={p.id}>
                 <Link href={`/listing/${p.slug}`} className="card flex items-center justify-between gap-4 p-4 hover:border-ink">
                   <span>
-                    <span className="block font-semibold">{p.title}</span>
+                    <span className="block font-semibold">{p.quantity > 1 && `${p.quantity} × `}{p.title}</span>
                     <span className="text-xs text-muted">
                       by {p.creatorName} · {formatDate(p.createdAt)}
                     </span>
@@ -420,6 +422,15 @@ async function Dashboard() {
         )}
       </section>
     </>
+  );
+}
+
+// The address is only ever shown here: the dashboard is never in session replays.
+function DeliverTo({ address }: { address: string }) {
+  return address ? (
+    <p className="mt-2 whitespace-pre-line break-words border-l-2 border-line pl-3 text-sm text-ink">{address}</p>
+  ) : (
+    <p className="mt-1 text-sm text-ink-soft">No address here. Agree pickup or delivery with the buyer.</p>
   );
 }
 

@@ -1,27 +1,9 @@
 "use client";
 
 import { useActionState } from "react";
-import { claimPayment, updatePaymentLink } from "@/app/actions/listings";
+import { updatePaymentLink } from "@/app/actions/listings";
 import { editablePaymentLink } from "@/lib/payment-link";
 import { keepFields } from "./keepFields";
-
-export function ClaimPaymentForm({ slug }: { slug: string }) {
-  const [state, action, pending] = useActionState(claimPayment, null);
-  return (
-    <form action={action} onSubmit={keepFields(action)} className="space-y-2">
-      <input type="hidden" name="slug" value={slug} />
-      <label className="block text-sm font-semibold">
-        Paid? Tell the seller
-        <input name="reference" className="field mt-1 font-normal" maxLength={120} placeholder="Transaction ID or name on the payment" />
-      </label>
-      {state?.message && <p className="text-sm font-medium text-heavy">{state.message}</p>}
-      <button className="btn-ghost w-full" disabled={pending}>
-        {pending ? "Sending…" : "I've paid"}
-      </button>
-      <p className="text-xs leading-relaxed text-muted">The seller checks the payment, then the work unlocks here.</p>
-    </form>
-  );
-}
 
 export function PaymentLinkForm({ slug, current }: { slug: string; current: string | null }) {
   const [state, action, pending] = useActionState(updatePaymentLink, null);

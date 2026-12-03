@@ -72,6 +72,15 @@ export function upiPayLink(link: string, order: { priceCents: number; currency: 
   return `upi://pay?${[...params].map(([key, value]) => `${key}=${encodeURIComponent(value).replace(/%40/g, "@")}`).join("&")}`;
 }
 
+/**
+ * Whether we can ask for any amount through this link, and so sell more than one
+ * at a time. Other providers' links, and signed UPI ones, have their own amount.
+ */
+export function takesAnyAmount(link: string, currency: string) {
+  const url = parse(link);
+  return url?.protocol === "upi:" && currency === "INR" && !url.searchParams.has("sign");
+}
+
 /** Where a payment link goes, for the button. */
 export function paymentProvider(link: string) {
   const url = parse(link);

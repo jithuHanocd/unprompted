@@ -157,13 +157,32 @@ export async function sellsByEnquiry(user: { id: number }) {
   return Boolean(row?.whatsapp);
 }
 
+/** Where someone stands with a listing: bought, if any of their orders was, or else their latest order's status. */
 export async function getOrderStatus(listingId: number, userId: number) {
   const [row] = await db
     .select({ status: orders.status })
     .from(orders)
     .where(and(eq(orders.listingId, listingId), eq(orders.buyerId, userId)))
+    .orderBy(sql`(${orders.status} in ('paid', 'demo')) desc`, desc(orders.seq))
     .limit(1);
   return row?.status ?? null;
+}
+
+/**
+ * The order a buyer would place, or is already placing, on a listing: its number in
+ * the run of their orders, and its status if it exists. A physical product can be
+ * ordered again once the last order is settled. Anything else is bought once.
+ */
+export async function getNextOrder(listing: { id: number; license: string }, buyerId: number, store: Pick<typeof db, "select"> = db) {
+  const [last] = await store
+    .select({ seq: orders.seq, status: orders.status })
+    .from(orders)
+    .where(and(eq(orders.listingId, listing.id), eq(orders.buyerId, buyerId)))
+    .orderBy(desc(orders.seq))
+    .limit(1);
+  if (!last) return { seq: 1, status: null };
+  const settled = last.status === "paid" || last.status === "demo" || last.status === "refunded";
+  return listing.license === "physical" && settled ? { seq: last.seq + 1, status: null } : last;
 }
 
 /**
@@ -172,17 +191,20 @@ export async function getOrderStatus(listingId: number, userId: number) {
  */
 const SELLER_DELIVERS = sql<boolean>`not exists (select 1 from payments p where p.provider_order_id = "orders"."payment_reference")`;
 
-/** A buyer's order for a physical listing, for the delivery timeline. Null before they've said they've paid. */
-export async function getTrackedOrder(listingId: number, buyerId: number) {
-  const [row] = await db
+/**
+ * A buyer's latest orders for a physical listing, newest first, for their delivery timelines.
+ * An order joins once they've said they've paid. Never the address: listing pages can be in session replays.
+ */
+export async function getTrackedOrders(listingId: number, buyerId: number) {
+  return db
     .select({
-      id: orders.id, status: orders.status, amountCents: orders.amountCents, createdAt: orders.createdAt, paidAt: orders.paidAt,
+      id: orders.id, seq: orders.seq, quantity: orders.quantity, status: orders.status, amountCents: orders.amountCents, createdAt: orders.createdAt, paidAt: orders.paidAt,
       shippedAt: orders.shippedAt, deliveredAt: orders.deliveredAt, courier: orders.courier, trackingNumber: orders.trackingNumber,
     })
     .from(orders)
     .where(and(eq(orders.listingId, listingId), eq(orders.buyerId, buyerId), inArray(orders.status, ["pending", "paid"]), SELLER_DELIVERS))
-    .limit(1);
-  return row ?? null;
+    .orderBy(desc(orders.seq))
+    .limit(5);
 }
 
 /**
@@ -215,8 +237,8 @@ export async function salesCount(listingId: number) {
 }
 
 /**
- * Paid Cashfree payments that no order stands for. A buyer has one order per
- * listing, so a second T-shirt from the same buyer is only a payment.
+ * Paid Cashfree payments that no order stands for. Cashfree buyers have one order
+ * per listing, so a second T-shirt from the same buyer is only a payment.
  * Explicit table names, since drizzle leaves single-table columns unqualified.
  */
 const REPEAT_PURCHASE = and(
@@ -372,6 +394,10 @@ export async function getDashboard(userId: number) {
       amountCents: orders.amountCents,
       currency: orders.currency,
       reference: orders.paymentReference,
+      seq: orders.seq,
+      quantity: orders.quantity,
+      deliveryAddress: orders.deliveryAddress,
+      physical: sql<boolean>`${listings.license} = 'physical'`,
       createdAt: orders.createdAt,
       slug: listings.slug,
       title: listings.title,
@@ -396,6 +422,9 @@ export async function getDashboard(userId: number) {
       shippedAt: orders.shippedAt,
       courier: orders.courier,
       trackingNumber: orders.trackingNumber,
+      seq: orders.seq,
+      quantity: orders.quantity,
+      deliveryAddress: orders.deliveryAddress,
       slug: listings.slug,
       title: listings.title,
       buyerName: users.name,
@@ -409,6 +438,8 @@ export async function getDashboard(userId: number) {
 
   const purchases = await db
     .select({
+      id: orders.id,
+      quantity: orders.quantity,
       tracked: sql<boolean>`(${listings.license} = 'physical' and ${SELLER_DELIVERS})`,
       shippedAt: orders.shippedAt,
       deliveredAt: orders.deliveredAt,

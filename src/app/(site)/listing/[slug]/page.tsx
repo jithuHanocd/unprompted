@@ -14,7 +14,7 @@ import { Reveal } from "@/components/Reveal";
 import { EvidenceSource } from "@/components/EvidenceSource";
 import { FlagForm } from "@/components/FlagForm";
 import { JsonLd } from "@/components/JsonLd";
-import { ClaimPaymentForm, PaymentLinkForm } from "@/components/PaymentForms";
+import { PaymentLinkForm } from "@/components/PaymentForms";
 import { CashfreeCheckout } from "@/components/CashfreeCheckout";
 import { fulfillmentVariants, shipsThroughQikink } from "@/lib/qikink";
 import { reportError } from "@/lib/report-error";
@@ -26,12 +26,11 @@ import { getCurrentUser } from "@/lib/auth";
 import { browseHref } from "@/lib/browse";
 import { categoryLabel, isCategory, LICENSES, licenseLabel } from "@/lib/categories";
 import { ListingCard } from "@/components/ListingCard";
-import { getListing, getMerchOrders, getOrderStatus, getTrackedOrder, hasPendingOrder, salesCount, searchListings, type MerchOrder } from "@/lib/data";
+import { getListing, getMerchOrders, getNextOrder, getOrderStatus, getTrackedOrders, hasPendingOrder, salesCount, searchListings, type MerchOrder } from "@/lib/data";
 import { formatDate, formatPrice, plural, siteUrl } from "@/lib/format";
 import { orderCode } from "@/lib/direct-orders";
-import { paymentProvider, upiId, upiPayLink } from "@/lib/payment-link";
 import { OrderTimeline } from "@/components/OrderTimeline";
-import { QrCode } from "@/components/QrCode";
+import { DirectPayment } from "@/components/DirectPayment";
 import { WhatsappEnquiry } from "@/components/WhatsappEnquiry";
 import { EVIDENCE_KINDS, TIER_INFO, type Tier } from "@/lib/scoring";
 import { aiInvolvement, breadcrumbs, fileUrl } from "@/lib/structured-data";
@@ -97,26 +96,42 @@ async function ListingView({ params, searchParams }: Props) {
   ]);
   const instantBuy = listing.priceCents === 0 || listing.isDemo;
   const cashfree = usesCashfree(listing);
-  const upi = listing.paymentUrl && upiId(listing.paymentUrl);
-  // The seller's UPI link with this buyer's amount and order number filled in.
-  const code = user ? orderCode(listing.id, user.id) : "";
-  const upiLink = user && listing.paymentUrl ? upiPayLink(listing.paymentUrl, { priceCents: listing.priceCents, currency: listing.currency, payee: creator.name, note: code }) : null;
-  // Follows a physical order the seller delivers, from payment to arrival.
-  const tracked = user && !isOwner && listing.license === "physical" && (orderStatus === "paid" || orderStatus === "pending") ? await getTrackedOrder(listing.id, user.id) : null;
-  const timeline = tracked && <OrderTimeline order={tracked} code={code} sellerName={creator.name.split(" ")[0]} />;
+  const physical = listing.license === "physical";
+  // The order this buyer is placing. A physical product can be ordered again.
+  const next = user && !isOwner ? await getNextOrder(listing, user.id) : null;
+  // Follows physical orders the seller delivers, from payment to arrival.
+  const tracked = user && !isOwner && physical ? await getTrackedOrders(listing.id, user.id) : [];
+  const timelines = tracked.length > 0 && (
+    <div className="space-y-4">
+      {tracked.map((order) => <OrderTimeline key={order.id} order={order} code={orderCode(listing.id, user!.id, order.seq)} sellerName={creator.name.split(" ")[0]} />)}
+    </div>
+  );
   const loginHref = user ? undefined : `/login?next=${encodeURIComponent(`/listing/${listing.slug}`)}`;
   const enquire = (merch: boolean) =>
     creator.onWhatsapp ? (
-      <WhatsappEnquiry slug={listing.slug} creatorName={creator.name} main requested={orderStatus === "requested"} loginHref={loginHref} />
+      <WhatsappEnquiry slug={listing.slug} creatorName={creator.name} main requested={next?.status === "requested"} loginHref={loginHref} quantity={physical ? "ask" : 1} />
     ) : (
       <EnquireToBuy title={listing.title} creatorName={creator.name} merch={merch} />
     );
+  const directPayment = user && next && listing.paymentUrl && (
+    <div className="space-y-4">
+      {next.status === "declined" && (
+        <p className="rounded-lg bg-accent-soft px-4 py-3 text-sm text-ink">The seller couldn&apos;t confirm your last payment. If you did pay, check your reference and send it again.</p>
+      )}
+      <DirectPayment
+        slug={listing.slug} paymentUrl={listing.paymentUrl} priceCents={listing.priceCents} currency={listing.currency}
+        sellerName={creator.name} buyerName={user.name} code={orderCode(listing.id, user.id, next.seq)} seq={next.seq}
+        physical={physical} onWhatsapp={creator.onWhatsapp} requested={next.status === "requested"}
+      />
+    </div>
+  );
+  // Company merchandise has its own "order another". A payment still being checked comes first.
+  const canReorder = listing.status === "published" && !instantBuy && !cashfree && next?.status !== "pending";
   const canSeeDeliverable = isOwner || purchased || isAdmin;
   const showBuyBar = listing.status === "published" && !isOwner && (shipping ? cashfree && variants.length > 0 : !purchased && orderStatus !== "pending");
   const { analysis } = listing;
   const evidence = listing.evidence;
   const photos = [...(listing.coverFile ? [listing.coverFile] : []), ...listing.gallery.map(photo => photo.file)];
-  const physical = listing.license === "physical";
 
   // The craft's own page, on whichever side the listing lives.
   const browsePage = listing.priceCents > 0 ? "marketplace" : "explore";
@@ -144,7 +159,7 @@ async function ListingView({ params, searchParams }: Props) {
           </>
         ) : shipping ? (
           <div className="space-y-4">
-            {timeline}
+            {timelines}
             {merchOrders.length > 0 && <MerchOrders orders={merchOrders} />}
             {listing.status !== "published" ? (
               <p className="rounded-lg bg-paper px-4 py-3 text-sm text-ink-soft">This product is not currently for sale.</p>
@@ -158,8 +173,16 @@ async function ListingView({ params, searchParams }: Props) {
               <CashfreeCheckout slug={listing.slug} label={`${merchOrders.length ? "Order another" : "Pay"} · ${formatPrice(listing.priceCents, listing.currency)}`} askPhone={!user.phone?.startsWith("+91")} variants={variants} askEmail={!user.email} />
             )}
           </div>
-        ) : timeline ? (
-          timeline
+        ) : timelines ? (
+          <>
+            {timelines}
+            {canReorder && (
+              <details className="mt-4 border-t border-line pt-4" open={next?.status === "declined" || next?.status === "requested"}>
+                <summary className="cursor-pointer font-semibold">Order again</summary>
+                <div className="mt-4">{directPayment || enquire(true)}</div>
+              </details>
+            )}
+          </>
         ) : purchased ? (
           <p className="rounded-lg bg-paper px-4 py-3 text-sm font-semibold text-human">You own this. It&apos;s unlocked below.</p>
         ) : orderStatus === "pending" ? (
@@ -194,38 +217,7 @@ async function ListingView({ params, searchParams }: Props) {
             Log in to buy
           </Link>
         ) : (
-          <div className="space-y-4">
-            {orderStatus === "declined" && (
-              <p className="rounded-lg bg-accent-soft px-4 py-3 text-sm text-ink">The seller couldn&apos;t confirm your last payment. If you did pay, check your reference and send it again.</p>
-            )}
-            <div>
-              {/* A computer can't open a UPI link, so it shows the QR code instead of the button. */}
-              <a href={upiLink ?? listing.paymentUrl} target={upiLink ? undefined : "_blank"} rel="nofollow noopener noreferrer" className={`btn-accent block w-full py-3 text-center text-[15px] ${upiLink ? "lg:pointer-fine:hidden" : ""}`}>
-                Pay {formatPrice(listing.priceCents, listing.currency)} with {paymentProvider(listing.paymentUrl)}
-              </a>
-              {upiLink && (
-                <div className="hidden text-center lg:pointer-fine:block">
-                  <p className="text-sm font-semibold">Scan to pay {formatPrice(listing.priceCents, listing.currency)} with any UPI app</p>
-                  <QrCode text={upiLink} label={`UPI QR code to pay ${creator.name}`} className="mx-auto mt-3 w-52 border border-line" />
-                </div>
-              )}
-              {upi && (
-                <p className="mt-2 break-words text-center text-xs text-muted">
-                  UPI ID: <span className="text-ink">{upi}</span>
-                  {upiLink && <> · Order <span className="text-ink">{code}</span></>}
-                </p>
-              )}
-              <p className="mt-2 text-xs leading-relaxed text-muted">
-                You pay the seller directly. Unprompters doesn&apos;t handle or hold the money. Check the amount before you pay.
-              </p>
-            </div>
-            <ClaimPaymentForm slug={listing.slug} />
-            {creator.onWhatsapp && (
-              <div className="border-t border-line pt-4">
-                <WhatsappEnquiry slug={listing.slug} creatorName={creator.name} main={false} requested={orderStatus === "requested"} />
-              </div>
-            )}
-          </div>
+          directPayment
         )}
       </div>
     </div>
@@ -270,7 +262,7 @@ async function ListingView({ params, searchParams }: Props) {
           }}
         />
       )}
-      <Banners status={listing.status} created={query.created === "1"} purchased={query.purchased === "1" || rechecked === "paid"} claimed={query.claimed === "1"} payment={rechecked === "refund_due" ? "refund_due" : typeof query.payment === "string" ? query.payment : undefined} isDemo={listing.isDemo} isOwner={isOwner} owned={purchased && !shipping} merch={shipping} physical={physical} />
+      <Banners status={listing.status} created={query.created === "1"} purchased={query.purchased === "1" || rechecked === "paid"} claimed={query.claimed === "1" && next?.status === "pending"} payment={rechecked === "refund_due" ? "refund_due" : typeof query.payment === "string" ? query.payment : undefined} isDemo={listing.isDemo} isOwner={isOwner} owned={purchased && !shipping} merch={shipping} physical={physical} />
 
       <nav className="mb-4 text-sm text-muted" aria-label="Breadcrumb">
         <Link href={listing.priceCents > 0 ? "/marketplace" : "/explore"} className="hover:text-ink">
@@ -336,14 +328,14 @@ async function ListingView({ params, searchParams }: Props) {
                     {listing.locked}
                   </div>
                 ) : (
-                  <p className="text-ink-soft">{shipping ? "Qikink ships to the address entered at checkout." : physical ? "Contact the seller to arrange delivery." : "The preview above is the full work."}</p>
+                  <p className="text-ink-soft">{shipping ? "Qikink ships to the address entered at checkout." : physical ? "Contact the seller about anything to do with delivery." : "The preview above is the full work."}</p>
                 )}
               </div>
             ) : (
               <div className="card mt-4 flex flex-col items-start gap-3 border-dashed p-6 sm:flex-row sm:items-center">
                 <LockIcon />
                 <p className="flex-1 text-ink-soft">
-                  {shipping ? "Enter your delivery address at checkout. Qikink prints and ships this item." : physical ? (listing.locked ? "The seller’s delivery instructions will appear here after purchase." : "Contact the seller for shipping or pickup details.") : listing.locked
+                  {shipping ? "Enter your delivery address at checkout. Qikink prints and ships this item." : physical ? (listing.locked ? "The seller’s delivery instructions will appear here after purchase." : listing.paymentUrl ? "Enter your delivery address when you order, or choose to collect it." : "Contact the seller for shipping or pickup details.") : listing.locked
                     ? "The full work unlocks after purchase. It was scanned along with the preview, so the score covers it too."
                     : "The preview above is the full work. Buying supports the creator and grants the license below."}
                 </p>
@@ -575,7 +567,7 @@ function Banners({
     );
   }
   if (created) return banner("border-human/40 bg-card text-ink", <><strong>Your listing is live.</strong> Share the badge below to show your score anywhere.</>);
-  if (claimed && !owned) return banner("border-human/40 bg-card text-ink", <><strong>The seller&apos;s been told.</strong> {physical ? "They'll check your payment, and you can follow your order here." : "The work unlocks here once they've checked your payment."}</>);
+  if (claimed) return banner("border-human/40 bg-card text-ink", <><strong>The seller&apos;s been told.</strong> {physical ? "They'll check your payment, and you can follow your order here." : "The work unlocks here once they've checked your payment."}</>);
   if (purchased && merch) return banner("border-human/40 bg-card text-ink", <><strong>Order placed.</strong> We&apos;ve emailed you a confirmation. It will be printed and shipped to the address you entered, and you can follow it here.</>);
   if (purchased) return banner("border-human/40 bg-card text-ink", <><strong>It&apos;s yours.</strong> {physical ? "You can follow your order here." : "The full work is unlocked below."}{isDemo && " (Demo purchase, no payment taken.)"}</>);
   if (payment === "failed" && !owned) return banner("border-heavy/40 bg-card text-ink", <><strong>The payment didn&apos;t go through.</strong> No money was taken. You can try again below.</>);

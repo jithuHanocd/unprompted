@@ -203,9 +203,15 @@ export const orders = pgTable(
     /** A key of COURIERS in order-tracking.ts, or "" before it ships. */
     courier: text("courier").notNull().default(""),
     trackingNumber: text("tracking_number").notNull().default(""),
+    // 1, then 2 and up when a buyer orders the same physical product again. Always 1 for anything else.
+    seq: integer("seq").notNull().default(1),
+    /** How many of a physical product. amountCents covers all of them. */
+    quantity: integer("quantity").notNull().default(1),
+    // Who and where to deliver to, for the seller only. Empty for a pickup, or once it's delivered or declined.
+    deliveryAddress: text("delivery_address").notNull().default(""),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("orders_listing_buyer_idx").on(t.listingId, t.buyerId), index("orders_buyer_idx").on(t.buyerId)],
+  (t) => [uniqueIndex("orders_listing_buyer_seq_idx").on(t.listingId, t.buyerId, t.seq),index("orders_buyer_idx").on(t.buyerId)],
 ).enableRLS();
 
 // Checkouts through a payment gateway (Cashfree), for listings where the money

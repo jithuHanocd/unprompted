@@ -33,11 +33,12 @@ vi.mock("@/lib/email", () => ({ sendEmail: async () => true, escapeHtml: (s: str
 import { db, schema, closeDb } from "@/lib/db";
 import { openWorkDraft, saveWorkDraft } from "@/app/actions/drafts";
 import { createPost, updatePost } from "@/app/actions/posts";
-import { createListing, enquireOnWhatsapp, markDelivered, reviewOrder, shipOrder, updateListing, withdrawListing } from "@/app/actions/listings";
+import { buyListing, claimPayment, createListing, enquireOnWhatsapp, markDelivered, reviewOrder, shipOrder, updateListing, withdrawListing } from "@/app/actions/listings";
 import { reviewProcessEvidence } from "@/app/actions/admin";
-import { getCreator, getDashboard, getMerchOrders, getMerchSales, getOrderStatus, getTrackedOrder, salesCount, searchListings } from "@/lib/data";
+import { getCreator, getDashboard, getMerchOrders, getMerchSales, getOrderStatus, getTrackedOrders, salesCount, searchListings } from "@/lib/data";
 import { deleteAccount, soldListingCount } from "@/lib/account-deletion";
 import { deleteMyAccount } from "@/app/actions/account";
+import { clearLimits } from "@/lib/rate-limit";
 import { STAGES } from "@/lib/scoring";
 import { dispatchShipment } from "@/lib/fulfillment";
 import { settleCashfreeOrder } from "@/lib/checkout";
@@ -315,7 +316,7 @@ describe.skipIf(!configured)("publishing against isolated PostgreSQL", () => {
     await expect(createListing(null, fd)).rejects.toThrow("REDIRECT:");
     const [listing] = await db.select().from(schema.listings).where(eq(schema.listings.title, "Tracked mug"));
     const [{ id }] = await db.insert(schema.orders).values({ listingId: listing.id, buyerId: other, status: "pending", amountCents: 50000, currency: "INR", paymentReference: "UTR999" }).returning();
-    const order = () => getTrackedOrder(listing.id, other);
+    const order = async () => (await getTrackedOrders(listing.id, other))[0];
     const ship = { id: String(id), courier: "delhivery", trackingNumber: "12 3456 7890" };
 
     // Nothing ships before it's paid for.
@@ -348,6 +349,64 @@ describe.skipIf(!configured)("publishing against isolated PostgreSQL", () => {
     session.id = creator;
     expect(await shipOrder(null, send(ship))).not.toHaveProperty("ok");
     expect((await getDashboard(creator)).deliveries.map((o) => o.id)).not.toContain(id);
+  });
+
+  it("takes a quantity and address for physical orders, and lets the buyer order again", async () => {
+    const send = (fields: Record<string, string>) => { const fd = new FormData(); for (const [k, v] of Object.entries(fields)) fd.set(k, v); return fd; };
+    const publish = async (fields: Record<string, string>) => {
+      const fd = form("listing"); for (const [k, v] of Object.entries(fields)) fd.set(k, v);
+      session.id = creator;
+      await expect(createListing(null, fd)).rejects.toThrow("REDIRECT:");
+      return (await db.select().from(schema.listings).where(eq(schema.listings.title, fields.title)))[0];
+    };
+    const mug = await publish({ title: "Repeat mug", category: "homeware", price: "500", paymentUrl: "maker@okhdfc" });
+    const rows = () => db.select().from(schema.orders).where(eq(schema.orders.listingId, mug.id)).orderBy(schema.orders.seq);
+    const claim = { slug: mug.slug, seq: "1", quantity: "3", reference: "UTR1", deliveryName: "Asha", deliveryPhone: "+91 00000 00000", deliveryAddress: "1 Test Street\nPune 411001" };
+
+    session.id = other;
+    for (const bad of [{ quantity: "0" }, { quantity: "11" }, { quantity: "1.5" }, { deliveryAddress: "" }, { deliveryPhone: "call me" }, { seq: "2" }]) {
+      expect(await claimPayment(null, send({ ...claim, ...bad }))).toHaveProperty("message");
+    }
+    expect(await rows()).toHaveLength(0);
+    await expect(claimPayment(null, send(claim))).rejects.toThrow("REDIRECT:");
+    expect(await rows()).toMatchObject([{ seq: 1, quantity: 3, amountCents: 150000, status: "pending", deliveryAddress: "Asha\n1 Test Street\nPune 411001\nPhone: +91 00000 00000" }]);
+    // The product page never gets the address, and the buyer waits for this order before placing another.
+    expect((await getTrackedOrders(mug.id, other))[0]).not.toHaveProperty("deliveryAddress");
+    expect(await claimPayment(null, send(claim))).toHaveProperty("message");
+
+    session.id = creator;
+    const [first] = await rows();
+    expect((await getDashboard(creator)).waiting.find((o) => o.id === first.id)).toMatchObject({ quantity: 3, deliveryAddress: expect.stringContaining("Pune") });
+    expect(JSON.stringify(await getDashboard(other))).not.toContain("Pune 411001");
+    await reviewOrder(send({ id: String(first.id), decision: "paid" }));
+
+    // The same form sent again is the old order. A fresh one is order 2, this time collected in person.
+    session.id = other;
+    expect(await claimPayment(null, send(claim))).toHaveProperty("message");
+    await expect(claimPayment(null, send({ slug: mug.slug, seq: "2", pickup: "on", reference: "UTR2" }))).rejects.toThrow("REDIRECT:");
+    expect(await rows()).toMatchObject([{ seq: 1, status: "paid" }, { seq: 2, quantity: 1, amountCents: 50000, status: "pending", deliveryAddress: "" }]);
+    expect(await getOrderStatus(mug.id, other)).toBe("paid");
+    await markDelivered(send({ id: String(first.id) }));
+    expect((await rows())[0].deliveryAddress).toBe("");
+
+    // A link with its own amount can't take more than one, and a download is bought once.
+    const fixed = await publish({ title: "Fixed link mug", category: "homeware", price: "500", paymentUrl: "https://rzp.io/l/mug" });
+    const drawing = await publish({ title: "Free drawing", price: "0" });
+    session.id = other;
+    expect(await claimPayment(null, send({ ...claim, slug: fixed.slug, quantity: "2" }))).toHaveProperty("message");
+    await expect(buyListing(drawing.slug)).rejects.toThrow("purchased=1");
+    await expect(buyListing(drawing.slug)).rejects.toThrow(/REDIRECT:\/listing\/[^?]+$/);
+
+    // Declining clears the address, and the same order can be sent again.
+    await clearLimits(`claim:user:${other}`);
+    const [second] = (await rows()).slice(1);
+    session.id = creator;
+    await reviewOrder(send({ id: String(second.id), decision: "declined" }));
+    session.id = other;
+    await expect(claimPayment(null, send({ ...claim, seq: "2", reference: "UTR3" }))).rejects.toThrow("REDIRECT:");
+    session.id = creator;
+    await reviewOrder(send({ id: String(second.id), decision: "declined" }));
+    expect((await rows())[1]).toMatchObject({ seq: 2, status: "declined", deliveryAddress: "" });
   });
 
   it("restores product photos from a draft and applies a new cover and mixed photo order on edit", async () => {

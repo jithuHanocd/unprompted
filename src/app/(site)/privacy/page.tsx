@@ -36,7 +36,7 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong className="text-ink">Your profile:</strong> your handle, bio, profile photo and any links to your other
-            sites and profiles that you add.
+            sites and profiles that you add. If you sell, you can also add a WhatsApp number for orders.
           </li>
           <li>
             <strong className="text-ink">What you share or list:</strong> titles, descriptions, previews, the text of your
@@ -149,6 +149,12 @@ export default function PrivacyPage() {
             name, profile handle and the payment reference you give them, but not your email address.
           </li>
           <li>
+            <strong className="text-ink">WhatsApp orders</strong>: if a seller adds a WhatsApp number, logged-in members who
+            tap &ldquo;Enquire on WhatsApp&rdquo; on their listings can see it. When you tap it, the seller sees your name and
+            profile handle here. The chat then happens on WhatsApp, under its own policy, and the seller sees your WhatsApp
+            number when you send the message. We never see the chat.
+          </li>
+          <li>
             The <strong className="text-ink">payment provider</strong> a seller uses. You pay through their link, so that
             provider and the seller handle your payment details under their own policies. We never see them.
           </li>
@@ -172,7 +178,7 @@ export default function PrivacyPage() {
         <p>
           We keep your data while your account is open. You can delete your account at any time at the bottom of{" "}
           <Link href="/dashboard/profile#delete-account" className="link text-ink">Edit profile</Link>. It happens at once: your
-          profile, email address, phone number, posts, unsold listings, comments, appreciations, follows, chat messages,
+          profile, email address, phone and WhatsApp numbers, unpaid order requests, posts, unsold listings, comments, appreciations, follows, chat messages,
           questions, reports, drafts and uploaded files are deleted.
         </p>
         <p>

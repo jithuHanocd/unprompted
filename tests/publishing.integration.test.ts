@@ -33,9 +33,9 @@ vi.mock("@/lib/email", () => ({ sendEmail: async () => true, escapeHtml: (s: str
 import { db, schema, closeDb } from "@/lib/db";
 import { openWorkDraft, saveWorkDraft } from "@/app/actions/drafts";
 import { createPost, updatePost } from "@/app/actions/posts";
-import { createListing, updateListing, withdrawListing } from "@/app/actions/listings";
+import { createListing, enquireOnWhatsapp, reviewOrder, updateListing, withdrawListing } from "@/app/actions/listings";
 import { reviewProcessEvidence } from "@/app/actions/admin";
-import { getCreator, getMerchOrders, getMerchSales, getOrderStatus, salesCount, searchListings } from "@/lib/data";
+import { getCreator, getDashboard, getMerchOrders, getMerchSales, getOrderStatus, salesCount, searchListings } from "@/lib/data";
 import { deleteAccount, soldListingCount } from "@/lib/account-deletion";
 import { deleteMyAccount } from "@/app/actions/account";
 import { STAGES } from "@/lib/scoring";
@@ -266,6 +266,47 @@ describe.skipIf(!configured)("publishing against isolated PostgreSQL", () => {
     expect((await db.select().from(schema.listings).where(eq(schema.listings.id, listing.id)))[0]).toMatchObject({ status: "withdrawn", locked: "Original buyer delivery" });
     expect(await getOrderStatus(listing.id, other)).toBe("paid");
     expect((await searchListings({})).some((l) => l.id === listing.id)).toBe(false);
+  });
+
+  it("turns a WhatsApp enquiry into a request the seller can mark paid or dismiss", async () => {
+    const enquiry = (slug: string) => { const fd = new FormData(); fd.set("slug", slug); return fd; };
+    const review = (id: number, decision: string) => { const fd = new FormData(); fd.set("id", String(id)); fd.set("decision", decision); return reviewOrder(fd); };
+    const fd = form("listing"); fd.set("title", "Enquiry drawing"); fd.set("price", "500"); fd.set("license", "exclusive");
+    expect(await createListing(null, fd)).toMatchObject({ errors: { paymentUrl: expect.stringMatching(/UPI ID/) } });
+    try {
+      // A WhatsApp number is enough to sell without a payment link.
+      await db.update(schema.users).set({ whatsapp: "+919876543210" }).where(eq(schema.users.id, creator));
+      await expect(createListing(null, fd)).rejects.toThrow("REDIRECT:");
+      const [listing] = await db.select().from(schema.listings).where(eq(schema.listings.title, "Enquiry drawing"));
+      const orderRow = async () => (await db.select().from(schema.orders).where(eq(schema.orders.listingId, listing.id)))[0];
+
+      expect(await enquireOnWhatsapp(null, enquiry(listing.slug))).toHaveProperty("message");
+      session.id = other;
+      const opened = await enquireOnWhatsapp(null, enquiry(listing.slug));
+      expect(opened?.url).toMatch(/^https:\/\/wa\.me\/919876543210\?text=/);
+      expect(opened?.url).toContain(`UNP-${listing.id}-${other}`);
+      expect(await orderRow()).toMatchObject({ status: "requested", amountCents: 50000, currency: "INR" });
+      expect(await salesCount(listing.id)).toBe(0);
+      const request = await orderRow();
+      // Only the seller decides.
+      await review(request.id, "paid");
+      expect((await orderRow()).status).toBe("requested");
+
+      session.id = creator;
+      const edit = form("listing"); edit.set("editSlug", listing.slug); edit.set("title", "Enquiry drawing"); edit.set("price", "500"); edit.set("license", "exclusive");
+      await expect(updateListing(null, edit)).rejects.toThrow("REDIRECT:");
+      expect((await getDashboard(creator)).requests.map((o) => o.id)).toEqual([request.id]);
+      await review(request.id, "dismissed");
+      expect(await orderRow()).toBeUndefined();
+
+      session.id = other;
+      await enquireOnWhatsapp(null, enquiry(listing.slug));
+      session.id = creator;
+      await review((await orderRow()).id, "paid");
+      expect((await orderRow()).status).toBe("paid");
+      expect((await db.select().from(schema.listings).where(eq(schema.listings.id, listing.id)))[0].status).toBe("sold");
+      expect(await salesCount(listing.id)).toBe(1);
+    } finally { await db.update(schema.users).set({ whatsapp: null }).where(eq(schema.users.id, creator)); }
   });
 
   it("restores product photos from a draft and applies a new cover and mixed photo order on edit", async () => {

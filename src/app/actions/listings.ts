@@ -6,22 +6,22 @@ import { publishDraft, PublicationConflict, type Transaction } from "@/lib/publi
 import { hasDuplicateEvidence } from "@/lib/evidence";
 import { isAutoEvidence } from "@/lib/post-form";
 import { randomBytes } from "node:crypto";
-import { and, eq, gt, inArray, ne } from "drizzle-orm";
+import { and, eq, gt, inArray, ne, notInArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { fulfillmentVariants } from "@/lib/qikink";
 import { redirect } from "next/navigation";
 import { assess, scoreColumns } from "@/lib/assess";
 import { getCurrentUser } from "@/lib/auth";
 import { sellsThroughCashfree } from "@/lib/checkout";
-import { CLAIM_HOLD_DAYS, claimHoldCutoff } from "@/lib/data";
+import { CLAIM_HOLD_DAYS, claimHoldCutoff, sellsByEnquiry } from "@/lib/data";
 import { db, schema } from "@/lib/db";
+import { orderCode, whatsappLink } from "@/lib/direct-orders";
 import { escapeHtml, sendEmail } from "@/lib/email";
-import { isCompanyOwner } from "@/lib/merch";
 import { UNVERIFIED_MESSAGE } from "@/lib/email-verification";
-import { siteUrl } from "@/lib/format";
+import { formatPrice, siteUrl } from "@/lib/format";
 import { announce } from "@/lib/indexnow";
 import { MAX_EVIDENCE, parseListingForm, UNREADABLE_EVIDENCE, UNREADABLE_IMAGE, type CreateState, type PreviewState } from "@/lib/listing-form";
-import { PAYMENT_LINK_HELP, parsePaymentLink } from "@/lib/payment-link";
+import { PAYMENT_LINK_HELP, parsePaymentLink, UPI_NEEDS_RUPEES, upiId } from "@/lib/payment-link";
 import { withinLimit } from "@/lib/rate-limit";
 import { track } from "@/lib/track";
 import { deleteUploads, saveEvidenceFiles, saveUpload, saveWithUploads } from "@/lib/uploads";
@@ -79,7 +79,7 @@ export async function updateListing(_previous: CreateState, fd: FormData): Promi
   const edit = await loadListingEdit(fd, user.id);
   if (!edit) return { message: "This listing isn't available to edit." };
   if (fd.has("draftId") && fd.get("workVersion") !== edit.listing.analysis.analyzedAt) return { message: "This listing has a newer version. Open a fresh edit from the listing before resubmitting." };
-  const parsed = await parseListingForm(fd, { requireAttestation: true, savedPhotos: edit.photos, gatewayCheckout: sellsThroughCashfree(user), paymentLinkOptional: isCompanyOwner(user) });
+  const parsed = await parseListingForm(fd, { requireAttestation: true, savedPhotos: edit.photos, gatewayCheckout: sellsThroughCashfree(user), paymentLinkOptional: await sellsByEnquiry(user) });
   if (!parsed.values) return { errors: parsed.errors, message: "Some fields need attention." };
   const v = parsed.values;
   const allEvidence = [...v.evidence, ...edit.kept];
@@ -93,7 +93,7 @@ export async function updateListing(_previous: CreateState, fd: FormData): Promi
     await saveWithUploads(v.evidenceFiles.map((f) => evidence[f.index].file), () => publishDraft(fd, user.id, "listing", edit.listing.slug, async (tx) => {
       const [current] = await tx.select().from(schema.listings).where(and(eq(schema.listings.id, edit.listing.id), eq(schema.listings.creatorId, user.id))).for("update");
       if (!current || current.analysis.analyzedAt !== edit.listing.analysis.analyzedAt) throw new PublicationConflict("This listing changed while you were editing. Reload before resubmitting.");
-      const [order] = await tx.select({ id: schema.orders.id }).from(schema.orders).where(and(eq(schema.orders.listingId, current.id), ne(schema.orders.status, "declined"))).limit(1);
+      const [order] = await tx.select({ id: schema.orders.id }).from(schema.orders).where(and(eq(schema.orders.listingId, current.id), notInArray(schema.orders.status, ["declined", "requested"]))).limit(1);
       if (order || current.status === "sold") throw new PublicationConflict("This listing has orders. Its work and terms are protected for those buyers. You can withdraw it, or create a new listing for a new version.");
       await tx.update(schema.listings).set({
         productType: v.productType, ...await saveProductPhotos(tx, v.photos),
@@ -162,7 +162,7 @@ export async function createListing(_prev: CreateState, fd: FormData): Promise<C
   if (!user) return { message: "Your session expired. Log in again." };
   if (!user.verified) return { message: UNVERIFIED_MESSAGE };
 
-  const parsed = await parseListingForm(fd, { requireAttestation: true, gatewayCheckout: sellsThroughCashfree(user), paymentLinkOptional: isCompanyOwner(user) });
+  const parsed = await parseListingForm(fd, { requireAttestation: true, gatewayCheckout: sellsThroughCashfree(user), paymentLinkOptional: await sellsByEnquiry(user) });
   if (!parsed.values) return { errors: parsed.errors, message: "Some fields need attention." };
   const v = parsed.values;
 
@@ -274,6 +274,75 @@ async function notify(to: string | null, subject: string, lines: string[], path:
 
 export type PaymentState = { message?: string; ok?: boolean } | null;
 
+export type WhatsappState = { message?: string; url?: string } | null;
+
+/**
+ * A buyer enquires on WhatsApp. The request is saved first, so the seller sees it
+ * on their dashboard and can mark it paid even though the chat happens elsewhere.
+ * The seller's number only leaves the server here, to someone logged in.
+ */
+export async function enquireOnWhatsapp(_prev: WhatsappState, fd: FormData): Promise<WhatsappState> {
+  const user = await getCurrentUser();
+  if (!user) return { message: "Your session expired. Log in again." };
+  if (!user.verified) return { message: UNVERIFIED_MESSAGE };
+
+  const slug = String(fd.get("slug") ?? "");
+  const [row] = await db
+    .select({ listing: schema.listings, sellerName: schema.users.name, sellerEmail: schema.users.email, whatsapp: schema.users.whatsapp })
+    .from(schema.listings)
+    .innerJoin(schema.users, eq(schema.users.id, schema.listings.creatorId))
+    .where(eq(schema.listings.slug, slug))
+    .limit(1);
+  if (!row?.whatsapp || row.listing.status !== "published" || row.listing.isDemo || row.listing.priceCents <= 0 || row.listing.creatorId === user.id) {
+    return { message: "This listing isn't taking WhatsApp enquiries." };
+  }
+  if (!(await withinLimit(`whatsapp:user:${user.id}`, 20, 24 * 60 * 60))) {
+    return { message: "That's a lot of enquiries. Try again tomorrow." };
+  }
+
+  const { listing } = row;
+  const price = formatPrice(listing.priceCents, listing.currency);
+  const terms = { amountCents: listing.priceCents, currency: listing.currency };
+  const code = orderCode(listing.id, user.id);
+  const [added] = await db
+    .insert(schema.orders)
+    .values({ listingId: listing.id, buyerId: user.id, ...terms, status: "requested" })
+    .onConflictDoNothing()
+    .returning({ id: schema.orders.id });
+  if (added) {
+    track(user, "checkout_started", { method: "whatsapp", listing_id: listing.id, category: listing.category, amount: listing.priceCents / 100, currency: listing.currency });
+    await notify(
+      row.sellerEmail,
+      `Order request for "${listing.title}"`,
+      [
+        `${user.name} (@${user.handle}) wants to buy "${listing.title}" for ${price}, and is messaging you on WhatsApp.`,
+        `Order number: ${code}`,
+        "Once the money arrives, mark the order as paid on your dashboard.",
+      ],
+      "/dashboard",
+    );
+  } else {
+    // Asking again reopens a declined order at today's price. A payment being checked, or already made, stands.
+    await db
+      .update(schema.orders)
+      .set({ ...terms, status: "requested", paymentReference: "", createdAt: new Date() })
+      .where(and(eq(schema.orders.listingId, listing.id), eq(schema.orders.buyerId, user.id), inArray(schema.orders.status, ["requested", "declined"])));
+  }
+  revalidatePath("/dashboard");
+
+  return {
+    url: whatsappLink(
+      row.whatsapp,
+      [
+        `Hi ${row.sellerName.split(" ")[0]}, I'd like to buy "${listing.title}" (${price}).`,
+        `Order number: ${code}`,
+        ...(listing.license === "physical" ? ["Size or option: ", "Deliver to: "] : []),
+        `${siteUrl()}/listing/${listing.slug}`,
+      ].join("\n"),
+    ),
+  };
+}
+
 /** The buyer says they've paid. The work stays locked until the seller confirms it. */
 export async function claimPayment(_prev: PaymentState, fd: FormData): Promise<PaymentState> {
   const user = await getCurrentUser();
@@ -323,12 +392,12 @@ export async function claimPayment(_prev: PaymentState, fd: FormData): Promise<P
     const [order] = await tx
       .insert(schema.orders)
       .values({ listingId: listing.id, buyerId: user.id, amountCents: listing.priceCents, currency: listing.currency, status: "pending", paymentReference: reference })
-      // A declined buyer can try again. Anything else already stands. The claim's
+      // A declined buyer can try again, and a WhatsApp request becomes a payment to check. Anything else already stands. The claim's
       // date restarts, since it's what the hold on an exclusive listing counts from.
       .onConflictDoUpdate({
         target: [schema.orders.listingId, schema.orders.buyerId],
         set: { status: "pending", amountCents: listing.priceCents, currency: listing.currency, paymentReference: reference, createdAt: new Date() },
-        setWhere: eq(schema.orders.status, "declined"),
+        setWhere: inArray(schema.orders.status, ["declined", "requested"]),
       })
       .returning({ id: schema.orders.id });
     if (!order) return { message: "You've already told the seller about this order." };
@@ -342,20 +411,20 @@ export async function claimPayment(_prev: PaymentState, fd: FormData): Promise<P
     await notify(
       seller.email,
       `Check a payment for "${result.title}"`,
-      [`${user.name} (@${user.handle}) says they've paid for "${result.title}".`, `Their payment reference: ${reference}`, "Check that the money arrived, then mark the order as paid on your dashboard to unlock the work for them."],
+      [`${user.name} (@${user.handle}) says they've paid for "${result.title}".`, `Order number: ${orderCode(result.listingId!, user.id)}`, `Their payment reference: ${reference}`, "Check that the money arrived, then mark the order as paid on your dashboard to unlock the work for them."],
       "/dashboard",
     );
   }
   redirect(`/listing/${slug}?claimed=1`);
 }
 
-/** The seller, who can see the money, marks a waiting order as paid or declines it. */
+/** The seller, who can see the money, marks a waiting order as paid or declines it, or dismisses a WhatsApp request. */
 export async function reviewOrder(fd: FormData) {
   const user = await getCurrentUser();
   if (!user) return;
   const id = Number(fd.get("id"));
   const decision = fd.get("decision");
-  if (!Number.isInteger(id) || (decision !== "paid" && decision !== "declined")) return;
+  if (!Number.isInteger(id) || (decision !== "paid" && decision !== "declined" && decision !== "dismissed")) return;
 
   const result = await db.transaction(async (tx) => {
     const [found] = await tx.select({ listingId: schema.orders.listingId }).from(schema.orders).where(eq(schema.orders.id, id)).limit(1);
@@ -368,10 +437,17 @@ export async function reviewOrder(fd: FormData) {
       .for("update");
     if (!listing || listing.creatorId !== user.id) return null;
 
+    // Dismissing a WhatsApp request removes it. Nobody said they'd paid, so there's nothing to tell the buyer.
+    // If they've said so in the meantime, the order stays, to be checked as a payment.
+    if (decision === "dismissed") {
+      await tx.delete(schema.orders).where(and(eq(schema.orders.id, id), eq(schema.orders.status, "requested")));
+      return "dismissed" as const;
+    }
+
     const [order] = await tx
       .update(schema.orders)
       .set({ status: decision })
-      .where(and(eq(schema.orders.id, id), eq(schema.orders.status, "pending")))
+      .where(and(eq(schema.orders.id, id), inArray(schema.orders.status, ["pending", "requested"])))
       .returning({ buyerId: schema.orders.buyerId });
     if (!order) return null;
 
@@ -388,10 +464,15 @@ export async function reviewOrder(fd: FormData) {
         .where(and(eq(schema.orders.listingId, listing.id), eq(schema.orders.status, "pending")))
         .returning({ buyerId: schema.orders.buyerId });
       outbid = others.map((o) => o.buyerId);
+      await tx.delete(schema.orders).where(and(eq(schema.orders.listingId, listing.id), eq(schema.orders.status, "requested")));
     }
     return { buyerId: order.buyerId, title: listing.title, slug: listing.slug, outbid, listingId: listing.id, category: listing.category };
   });
   if (!result) return;
+  if (result === "dismissed") {
+    revalidatePath("/dashboard");
+    return;
+  }
 
   if (result.outbid.length) {
     const others = await db.select({ email: schema.users.email }).from(schema.users).where(inArray(schema.users.id, result.outbid));
@@ -433,6 +514,10 @@ export async function updatePaymentLink(_prev: PaymentState, fd: FormData): Prom
   const slug = String(fd.get("slug") ?? "");
   const paymentUrl = parsePaymentLink(String(fd.get("paymentUrl") ?? ""));
   if (!paymentUrl) return { message: PAYMENT_LINK_HELP };
+  if (upiId(paymentUrl)) {
+    const [listing] = await db.select({ currency: schema.listings.currency }).from(schema.listings).where(eq(schema.listings.slug, slug)).limit(1);
+    if (listing && listing.currency !== "INR") return { message: UPI_NEEDS_RUPEES };
+  }
 
   const [updated] = await db
     .update(schema.listings)
@@ -442,5 +527,5 @@ export async function updatePaymentLink(_prev: PaymentState, fd: FormData): Prom
   if (!updated) return { message: "This isn't your listing." };
 
   revalidatePath(`/listing/${slug}`);
-  return { ok: true, message: "Saved. Buyers now pay through this link." };
+  return { ok: true, message: "Saved. Buyers now pay you this way." };
 }

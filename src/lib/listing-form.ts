@@ -6,7 +6,7 @@ import { CURRENCIES, isCurrency, listingPrice, type Currency } from "./currency"
 import { sniffImageType } from "./analysis/media";
 import type { MediaScan } from "./analysis/media";
 import type { ContentKind, Segment } from "./analysis/text";
-import { PAYMENT_LINK_HELP, parsePaymentLink } from "./payment-link";
+import { PAYMENT_LINK_HELP, parsePaymentLink, UPI_NEEDS_RUPEES, upiId } from "./payment-link";
 import { EVIDENCE_KINDS, LEVELS, STAGES, type Disclosure, type Evidence, type EvidenceKind, type Level, type Score } from "./scoring";
 
 // Stays under the 4.5 MB request limit on Vercel.
@@ -150,7 +150,7 @@ export async function parseImage(fd: FormData, errors: FieldErrors): Promise<Par
   return { bytes };
 }
 
-export async function parseListingForm(fd: FormData, { requireAttestation, keepsImage = false, savedPhotos = [], gatewayCheckout = false, paymentLinkOptional = false }: { requireAttestation: boolean; keepsImage?: boolean; savedPhotos?: SavedPhoto[]; /** Buyers pay through Cashfree, so no payment link is needed. */ gatewayCheckout?: boolean; /** The company can sell by enquiry instead of a payment link. */ paymentLinkOptional?: boolean }) {
+export async function parseListingForm(fd: FormData, { requireAttestation, keepsImage = false, savedPhotos = [], gatewayCheckout = false, paymentLinkOptional = false }: { requireAttestation: boolean; keepsImage?: boolean; savedPhotos?: SavedPhoto[]; /** Buyers pay through Cashfree, so no payment link is needed. */ gatewayCheckout?: boolean; /** The company, and sellers with a WhatsApp number, can sell by enquiry instead of a payment link. */ paymentLinkOptional?: boolean }) {
   const errors: FieldErrors = {};
 
   const title = str(fd, "title");
@@ -185,8 +185,9 @@ export async function parseListingForm(fd: FormData, { requireAttestation, keeps
   const paymentLink = str(fd, "paymentUrl");
   const paymentUrl = paymentLink ? parsePaymentLink(paymentLink) : null;
   if (paymentLink && !paymentUrl) errors.paymentUrl = PAYMENT_LINK_HELP;
+  else if (paymentUrl && upiId(paymentUrl) && currency !== "INR") errors.paymentUrl = UPI_NEEDS_RUPEES;
   // Only needed to publish, so a score can be checked before the link is ready.
-  else if (requireAttestation && !paymentLink && price > 0 && !gatewayCheckout && !paymentLinkOptional) errors.paymentUrl = "Add a payment link so buyers can pay you.";
+  else if (requireAttestation && !paymentLink && price > 0 && !gatewayCheckout && !paymentLinkOptional) errors.paymentUrl = "Add your UPI ID or a payment link so buyers can pay you. Or add a WhatsApp number in Edit profile to sell by enquiry.";
 
   const license = product?.physical ? "physical" : str(fd, "license");
   if (product && !product.physical && !isLicense(license)) errors.license = "Pick a license.";

@@ -9,6 +9,7 @@ import { MAX_IMAGE_BYTES, UNREADABLE_IMAGE } from "@/lib/listing-form";
 import { saveUpload } from "@/lib/uploads";
 import { cleanHandle } from "@/lib/handle-rules";
 import { handleProblem } from "@/lib/handles";
+import { parsePhone } from "@/lib/phone";
 
 /** `photoSaved` says a new photo arrived with this save, so the form never claims one that didn't. */
 export type ProfileState = { error?: string; saved?: boolean; photoSaved?: boolean } | null;
@@ -36,6 +37,10 @@ export async function updateProfile(_prev: ProfileState, fd: FormData): Promise<
     if (!links.includes(link)) links.push(link);
   }
 
+  const typedWhatsapp = String(fd.get("whatsapp") ?? "").trim();
+  const whatsapp = typedWhatsapp ? parsePhone(typedWhatsapp) : null;
+  if (typedWhatsapp && !whatsapp) return { error: "That WhatsApp number doesn't look right. Outside India, start with + and the country code." };
+
   let avatarFile = fd.get("removeAvatar") === "on" ? null : user.avatarFile;
   const photo = fd.get("avatar");
   const hasPhoto = photo instanceof File && photo.size > 0;
@@ -47,7 +52,7 @@ export async function updateProfile(_prev: ProfileState, fd: FormData): Promise<
   }
 
   try {
-    await db.update(schema.users).set({ name, handle, bio, avatarFile, links }).where(eq(schema.users.id, user.id));
+    await db.update(schema.users).set({ name, handle, bio, avatarFile, links, whatsapp }).where(eq(schema.users.id, user.id));
   } catch (e) {
     // Someone else took the handle between the check above and this save.
     if (handle !== user.handle && /unique|duplicate/i.test(String((e as Error)?.message ?? e)))

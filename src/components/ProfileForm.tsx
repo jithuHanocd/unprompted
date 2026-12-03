@@ -4,6 +4,7 @@ import { startTransition, useActionState, useEffect, useRef, useState, type Reac
 import { checkHandle, updateProfile } from "@/app/actions/profile";
 import { cleanHandle, HANDLE_MAX, HANDLE_MIN } from "@/lib/handle-rules";
 import { linkLabel, MAX_LINKS, normalizeLink, siteName } from "@/lib/links";
+import { parsePhone } from "@/lib/phone";
 import { Avatar } from "./Avatar";
 import { CopyLink } from "./CopyLink";
 import { keepFields } from "./keepFields";
@@ -14,12 +15,12 @@ import { SiteIcon } from "./SiteIcon";
 const NAME_MAX = 60;
 const BIO_MAX = 500;
 
-type Values = { name: string; bio: string; links: string[] };
+type Values = { name: string; bio: string; links: string[]; whatsapp: string };
 
 /** Two sets of values are the same profile once trimmed and with links cleaned up the way the server saves them. */
 function sameProfile(a: Values, b: Values) {
   const clean = (v: Values) =>
-    JSON.stringify([v.name.trim(), v.bio.trim(), v.links.map((l) => normalizeLink(l) ?? l.trim()).filter(Boolean)]);
+    JSON.stringify([v.name.trim(), v.bio.trim(), v.links.map((l) => normalizeLink(l) ?? l.trim()).filter(Boolean), parsePhone(v.whatsapp) ?? v.whatsapp.trim()]);
   return clean(a) === clean(b);
 }
 
@@ -33,6 +34,7 @@ export function ProfileForm({
   profileUrl,
   bio: savedBio,
   links: savedLinks,
+  whatsapp: savedWhatsapp,
   avatarFile,
 }: {
   name: string;
@@ -41,6 +43,7 @@ export function ProfileForm({
   profileUrl: string;
   bio: string;
   links: string[];
+  whatsapp: string;
   avatarFile: string | null;
 }) {
   const [state, action, pending] = useActionState(updateProfile, null);
@@ -60,14 +63,15 @@ export function ProfileForm({
   const [name, setName] = useState(savedName);
   const [bio, setBio] = useState(savedBio);
   const [links, setLinks] = useState<LinkRow[]>(() => rows(savedLinks));
-  const [base, setBase] = useState<Values>({ name: savedName, bio: savedBio, links: savedLinks });
+  const [whatsapp, setWhatsapp] = useState(savedWhatsapp);
+  const [base, setBase] = useState<Values>({ name: savedName, bio: savedBio, links: savedLinks, whatsapp: savedWhatsapp });
   const submitted = useRef<Values | null>(null);
   const [handle, setHandle] = useState(savedHandle);
   const [baseHandle, setBaseHandle] = useState(savedHandle);
   const submittedHandle = useRef(savedHandle);
   const handleChanged = handle !== baseHandle;
   const linkBase = profileUrl.replace(/^https?:\/\//, "").replace(/[^/]+$/, "");
-  const current: Values = { name, bio, links: links.map((l) => l.value) };
+  const current: Values = { name, bio, links: links.map((l) => l.value), whatsapp };
   const dirty = !sameProfile(current, base) || handleChanged;
 
   // Says whether a new handle is free, a moment after typing stops.
@@ -184,7 +188,7 @@ export function ProfileForm({
 
   function snapshot(): Values {
     submittedHandle.current = handle;
-    return { name: name.trim(), bio: bio.trim(), links: links.map((l) => l.value.trim()).filter(Boolean) };
+    return { name: name.trim(), bio: bio.trim(), links: links.map((l) => l.value.trim()).filter(Boolean), whatsapp: whatsapp.trim() };
   }
 
   function discard() {
@@ -192,6 +196,7 @@ export function ProfileForm({
     setBio(base.bio);
     setHandle(baseHandle);
     setLinks(rows(base.links));
+    setWhatsapp(base.whatsapp);
   }
 
   const filled = links.filter((l) => l.value.trim());
@@ -415,6 +420,28 @@ export function ProfileForm({
             Add a link
             <span className="font-normal text-muted">· {left > 0 ? `${left} left` : "that's the limit"}</span>
           </button>
+        </Section>
+
+        <Section index={3} title="WhatsApp for orders" hint="Optional, if you sell. Leave it empty to turn it off.">
+          <label htmlFor="whatsapp" className="mb-2 block text-sm font-medium text-ink">
+            WhatsApp number
+          </label>
+          <input
+            id="whatsapp"
+            name="whatsapp"
+            type="tel"
+            autoComplete="tel"
+            className="field text-base"
+            value={whatsapp}
+            onChange={(e) => setWhatsapp(e.target.value)}
+            placeholder="10-digit mobile number"
+            maxLength={30}
+            aria-describedby="whatsapp-hint"
+          />
+          <p id="whatsapp-hint" className="hint mt-2">
+            Your paid listings get an &ldquo;Enquire on WhatsApp&rdquo; button. The number isn&apos;t on your profile, but any logged-in
+            member who taps the button will see it, so a business number works best.
+          </p>
         </Section>
 
         {/* Stays at the bottom of the screen while the form is longer than it. */}

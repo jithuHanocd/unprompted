@@ -7,6 +7,7 @@ import { ProfileForm } from "@/components/ProfileForm";
 import { requireUser } from "@/lib/auth";
 import { db, schema } from "@/lib/db";
 import { formatDate, siteUrl } from "@/lib/format";
+import { formatPhone } from "@/lib/phone";
 import { phoneLoginEnabled } from "@/lib/sms";
 import { ResendVerification } from "@/components/VerifyEmail";
 import { AddEmailForm, LinkPhoneForm } from "@/components/PhoneForms";
@@ -81,7 +82,7 @@ async function EditProfile() {
   const user = await requireUser("/dashboard/profile");
   const [[row], blocker, soldListings] = await Promise.all([
     db
-      .select({ bio: schema.users.bio, links: schema.users.links, createdAt: schema.users.createdAt, emailNotifications: schema.users.emailNotifications })
+      .select({ bio: schema.users.bio, links: schema.users.links, whatsapp: schema.users.whatsapp, createdAt: schema.users.createdAt, emailNotifications: schema.users.emailNotifications })
       .from(schema.users)
       .where(eq(schema.users.id, user.id))
       .limit(1),
@@ -110,6 +111,7 @@ async function EditProfile() {
         profileUrl={`${siteUrl()}${profilePath}`}
         bio={row?.bio ?? ""}
         links={row?.links ?? []}
+        whatsapp={row?.whatsapp ? formatPhone(row.whatsapp) : ""}
         avatarFile={user.avatarFile}
       />
       <LoginMethods email={user.email} emailVerified={user.emailVerified} phone={user.phone} phoneEnabled={phoneLoginEnabled()} />

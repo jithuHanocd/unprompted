@@ -8,6 +8,7 @@ import { PRODUCTS, productType } from "@/lib/product-types";
 import { ProductPhotos } from "./ProductPhotos";
 import { CURRENCIES, FORM_CURRENCY, listingPrice, type Currency } from "@/lib/currency";
 import type { EditableListing, FieldErrors, PreviewState } from "@/lib/listing-form";
+import { editablePaymentLink } from "@/lib/payment-link";
 import { LEVELS, LEVEL_INFO, STAGES, STAGE_INFO, type Level } from "@/lib/scoring";
 import { EvidenceFields, FieldError, filesTooBigMessage, ScorePreview, Section } from "./FormParts";
 
@@ -141,12 +142,12 @@ export function SellForm({ defaultCategory, defaultAi, listing, gatewayCheckout 
           ) : (
             <div hidden={!paid}>
               <label htmlFor="paymentUrl" className="label">
-                Payment link{paymentLinkOptional && " (optional)"}
+                UPI ID or payment link{paymentLinkOptional && " (optional)"}
               </label>
-              <input id="paymentUrl" name="paymentUrl" disabled={!paid} className="field" placeholder="https://rzp.io/… or upi://pay?pa=…" defaultValue={draft?.value("paymentUrl") ?? listing?.paymentUrl ?? ""} />
+              <input id="paymentUrl" name="paymentUrl" disabled={!paid} className="field" placeholder="name@okhdfc or https://rzp.io/…" autoCapitalize="none" autoCorrect="off" spellCheck={false} defaultValue={draft?.value("paymentUrl") ?? editablePaymentLink(listing?.paymentUrl ?? null)} />
               <p className="hint">
-                Use a payment link that charges the amount and currency above.
-                {paymentLinkOptional && " Or leave it empty to sell by enquiry: buyers message you, and you agree payment and delivery by email."}
+                With a UPI ID, we fill in the amount and order number for each buyer. Any other link must charge the amount and currency above.
+                {paymentLinkOptional && " Or leave it empty to sell by enquiry: buyers message you, and you agree payment and delivery with them."}
               </p>
               <FieldError errors={errors} name="paymentUrl" />
             </div>

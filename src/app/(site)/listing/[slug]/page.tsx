@@ -28,7 +28,10 @@ import { categoryLabel, isCategory, LICENSES, licenseLabel } from "@/lib/categor
 import { ListingCard } from "@/components/ListingCard";
 import { getListing, getMerchOrders, getOrderStatus, hasPendingOrder, salesCount, searchListings, type MerchOrder } from "@/lib/data";
 import { formatDate, formatPrice, plural, siteUrl } from "@/lib/format";
-import { paymentProvider, upiId } from "@/lib/payment-link";
+import { orderCode } from "@/lib/direct-orders";
+import { paymentProvider, upiId, upiPayLink } from "@/lib/payment-link";
+import { QrCode } from "@/components/QrCode";
+import { WhatsappEnquiry } from "@/components/WhatsappEnquiry";
 import { EVIDENCE_KINDS, TIER_INFO, type Tier } from "@/lib/scoring";
 import { aiInvolvement, breadcrumbs, fileUrl } from "@/lib/structured-data";
 
@@ -94,6 +97,16 @@ async function ListingView({ params, searchParams }: Props) {
   const instantBuy = listing.priceCents === 0 || listing.isDemo;
   const cashfree = usesCashfree(listing);
   const upi = listing.paymentUrl && upiId(listing.paymentUrl);
+  // The seller's UPI link with this buyer's amount and order number filled in.
+  const code = user ? orderCode(listing.id, user.id) : "";
+  const upiLink = user && listing.paymentUrl ? upiPayLink(listing.paymentUrl, { priceCents: listing.priceCents, currency: listing.currency, payee: creator.name, note: code }) : null;
+  const loginHref = user ? undefined : `/login?next=${encodeURIComponent(`/listing/${listing.slug}`)}`;
+  const enquire = (merch: boolean) =>
+    creator.onWhatsapp ? (
+      <WhatsappEnquiry slug={listing.slug} creatorName={creator.name} main requested={orderStatus === "requested"} loginHref={loginHref} />
+    ) : (
+      <EnquireToBuy title={listing.title} creatorName={creator.name} merch={merch} />
+    );
   const canSeeDeliverable = isOwner || purchased || isAdmin;
   const showBuyBar = listing.status === "published" && !isOwner && (shipping ? cashfree && variants.length > 0 : !purchased && orderStatus !== "pending");
   const { analysis } = listing;
@@ -131,7 +144,7 @@ async function ListingView({ params, searchParams }: Props) {
             {listing.status !== "published" ? (
               <p className="rounded-lg bg-paper px-4 py-3 text-sm text-ink-soft">This product is not currently for sale.</p>
             ) : !cashfree || !variants.length ? (
-              <EnquireToBuy title={listing.title} creatorName={creator.name} merch />
+              enquire(true)
             ) : !user ? (
               <Link href={`/login?next=${encodeURIComponent(`/listing/${listing.slug}`)}`} className="btn-accent block w-full py-3 text-center text-[15px]">
                 Log in to buy
@@ -166,7 +179,7 @@ async function ListingView({ params, searchParams }: Props) {
             <CashfreeCheckout slug={listing.slug} label={`Pay ${formatPrice(listing.priceCents, listing.currency)}`} askPhone={!user.phone} />
           )
         ) : !listing.paymentUrl ? (
-          <EnquireToBuy title={listing.title} creatorName={creator.name} merch={physical} />
+          enquire(physical)
         ) : reserved ? (
           <p className="rounded-lg bg-paper px-4 py-3 text-sm text-ink-soft">Reserved. The seller is checking another buyer&apos;s payment for this exclusive listing, so please don&apos;t pay yet.</p>
         ) : !user ? (
@@ -179,15 +192,32 @@ async function ListingView({ params, searchParams }: Props) {
               <p className="rounded-lg bg-accent-soft px-4 py-3 text-sm text-ink">The seller couldn&apos;t confirm your last payment. If you did pay, check your reference and send it again.</p>
             )}
             <div>
-              <a href={listing.paymentUrl} target="_blank" rel="nofollow noopener noreferrer" className="btn-accent block w-full py-3 text-center text-[15px]">
+              {/* A computer can't open a UPI link, so it shows the QR code instead of the button. */}
+              <a href={upiLink ?? listing.paymentUrl} target={upiLink ? undefined : "_blank"} rel="nofollow noopener noreferrer" className={`btn-accent block w-full py-3 text-center text-[15px] ${upiLink ? "lg:pointer-fine:hidden" : ""}`}>
                 Pay {formatPrice(listing.priceCents, listing.currency)} with {paymentProvider(listing.paymentUrl)}
               </a>
-              {upi && <p className="mt-2 text-center text-xs text-muted">On a computer? Pay from your UPI app to {upi}.</p>}
+              {upiLink && (
+                <div className="hidden text-center lg:pointer-fine:block">
+                  <p className="text-sm font-semibold">Scan to pay {formatPrice(listing.priceCents, listing.currency)} with any UPI app</p>
+                  <QrCode text={upiLink} label={`UPI QR code to pay ${creator.name}`} className="mx-auto mt-3 w-52 border border-line" />
+                </div>
+              )}
+              {upi && (
+                <p className="mt-2 break-words text-center text-xs text-muted">
+                  UPI ID: <span className="text-ink">{upi}</span>
+                  {upiLink && <> · Order <span className="text-ink">{code}</span></>}
+                </p>
+              )}
               <p className="mt-2 text-xs leading-relaxed text-muted">
                 You pay the seller directly. Unprompters doesn&apos;t handle or hold the money. Check the amount before you pay.
               </p>
             </div>
             <ClaimPaymentForm slug={listing.slug} />
+            {creator.onWhatsapp && (
+              <div className="border-t border-line pt-4">
+                <WhatsappEnquiry slug={listing.slug} creatorName={creator.name} main={false} requested={orderStatus === "requested"} />
+              </div>
+            )}
           </div>
         )}
       </div>

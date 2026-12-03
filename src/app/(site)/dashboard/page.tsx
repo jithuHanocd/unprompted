@@ -13,6 +13,7 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { requireUser } from "@/lib/auth";
 import { isCompanyOwner } from "@/lib/merch";
 import { getDashboard, getInquiries } from "@/lib/data";
+import { orderCode } from "@/lib/direct-orders";
 import { formatDate, formatMoney, formatPrice, formatShortDate } from "@/lib/format";
 import { getCreatorStats, getMyPosts, getRecentActivity } from "@/lib/journal";
 import { videoEmbed } from "@/lib/video";
@@ -142,6 +143,7 @@ async function Dashboard() {
                   </p>
                   <p className="mt-1 break-words text-sm text-ink-soft">
                     Payment reference: <strong className="text-ink">{o.reference}</strong>
+                    {" · "}Order {orderCode(o.listingId, o.buyerId)}
                   </p>
                 </div>
                 <form action={reviewOrder} className="flex items-center gap-3">
@@ -151,6 +153,45 @@ async function Dashboard() {
                   </SubmitButton>
                   <SubmitButton className="btn-ghost px-5 py-2" name="decision" value="declined" pendingText="Saving…">
                     Decline
+                  </SubmitButton>
+                </form>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {data.requests.length > 0 && (
+        <section id="order-requests" className="mt-12">
+          <h2 className="text-2xl font-normal">Order requests on WhatsApp</h2>
+          <p className="mt-1 text-sm text-ink-soft">
+            These people tapped &ldquo;Enquire on WhatsApp&rdquo;. Mark an order as paid only once the money arrives. It can&apos;t be undone. Dismiss the ones that came to nothing.
+          </p>
+          <ul className="mt-4 space-y-3">
+            {data.requests.map((o) => (
+              <li key={o.id} className="card flex flex-wrap items-center justify-between gap-4 p-4">
+                <div className="min-w-0">
+                  <Link href={`/listing/${o.slug}`} className="font-semibold hover:text-accent">
+                    {o.title}
+                  </Link>
+                  <p className="text-sm text-ink-soft">
+                    {formatPrice(o.amountCents, o.currency)} from{" "}
+                    <Link href={`/u/${o.buyerHandle}`} className="link">
+                      {o.buyerName}
+                    </Link>{" "}
+                    · {formatDate(o.createdAt)}
+                  </p>
+                  <p className="mt-1 text-sm text-ink-soft">
+                    Order <strong className="text-ink">{orderCode(o.listingId, o.buyerId)}</strong>
+                  </p>
+                </div>
+                <form action={reviewOrder} className="flex items-center gap-3">
+                  <input type="hidden" name="id" value={o.id} />
+                  <SubmitButton className="btn-primary px-5 py-2" name="decision" value="paid" pendingText="Saving…">
+                    Mark as paid
+                  </SubmitButton>
+                  <SubmitButton className="btn-ghost px-5 py-2" name="decision" value="dismissed" pendingText="Saving…">
+                    Dismiss
                   </SubmitButton>
                 </form>
               </li>
@@ -320,6 +361,7 @@ async function Dashboard() {
                     <span className="text-xs text-muted">
                       by {p.creatorName} · {formatDate(p.createdAt)}
                     </span>
+                    {p.status === "requested" && <span className="block text-xs font-semibold text-muted">Asked on WhatsApp, not paid yet</span>}
                     {p.status === "pending" && <span className="block text-xs font-semibold text-assist">Waiting for the seller to confirm</span>}
                     {p.status === "declined" && <span className="block text-xs font-semibold text-heavy">Payment not confirmed</span>}
                   </span>

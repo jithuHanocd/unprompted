@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parsePaymentLink, paymentProvider, upiId } from "@/lib/payment-link";
+import { whatsappLink } from "@/lib/direct-orders";
+import { editablePaymentLink, parsePaymentLink, paymentProvider, upiId, upiPayLink } from "@/lib/payment-link";
 
 describe("parsePaymentLink", () => {
   it.each([
@@ -33,9 +34,40 @@ describe("parsePaymentLink", () => {
     expect(parsePaymentLink(link)).toBeNull();
   });
 
+  it("turns a plain UPI ID into a link, and back for the form", () => {
+    expect(parsePaymentLink(" maker.art@okhdfc ")).toBe("upi://pay?pa=maker.art@okhdfc");
+    expect(editablePaymentLink("upi://pay?pa=maker.art@okhdfc")).toBe("maker.art@okhdfc");
+    expect(editablePaymentLink("upi://pay?pa=maker@okhdfc&mc=5411")).toBe("upi://pay?pa=maker@okhdfc&mc=5411");
+    expect(editablePaymentLink(null)).toBe("");
+    expect(parsePaymentLink("maker@gmail.com")).toBeNull();
+    expect(parsePaymentLink("upi://pay?pa=maker@gmail.com")).toBeNull();
+  });
+
   it("trims spaces", () => {
     expect(parsePaymentLink("  https://rzp.io/l/abc ")).toBe("https://rzp.io/l/abc");
   });
+});
+
+describe("upiPayLink", () => {
+  const order = { priceCents: 49950, currency: "INR", payee: "Asha & Co", note: "UNP-12-34" };
+
+  it("fills in the amount, payee and order number", () => {
+    expect(upiPayLink("upi://pay?pa=maker@okhdfc", order)).toBe("upi://pay?pa=maker@okhdfc&pn=Asha%20%26%20Co&am=499.50&cu=INR&tn=UNP-12-34");
+  });
+
+  it("replaces an old amount but keeps the seller's merchant details", () => {
+    expect(upiPayLink("upi://pay?pa=maker@okhdfc&pn=My+Shop&mc=5411&am=1&mam=1", order)).toBe("upi://pay?pa=maker@okhdfc&pn=My%20Shop&mc=5411&am=499.50&cu=INR&tn=UNP-12-34");
+  });
+
+  it("never changes a signed link, and skips other links and currencies", () => {
+    expect(upiPayLink("upi://pay?pa=maker@okhdfc&sign=abc", order)).toBe("upi://pay?pa=maker@okhdfc&sign=abc");
+    expect(upiPayLink("https://rzp.io/l/abc", order)).toBeNull();
+    expect(upiPayLink("upi://pay?pa=maker@okhdfc", { ...order, currency: "USD" })).toBeNull();
+  });
+});
+
+it("opens WhatsApp with the message typed out", () => {
+  expect(whatsappLink("+919876543210", 'Hi, "Mug" & tray\nOrder')).toBe("https://wa.me/919876543210?text=Hi%2C%20%22Mug%22%20%26%20tray%0AOrder");
 });
 
 describe("payment link details", () => {

@@ -100,6 +100,11 @@ export async function deleteAccount(userId: number): Promise<DeletionResult> {
     await tx.delete(passwordResets).where(eq(passwordResets.userId, user.id));
     await tx.delete(emailVerifications).where(eq(emailVerifications.userId, user.id));
     if (user.phone) await tx.delete(phoneCodes).where(eq(phoneCodes.phone, user.phone));
+    // Requests nobody paid for aren't sales records, whichever side of them this person was on.
+    await tx.delete(orders).where(and(
+      eq(orders.status, "requested"),
+      or(eq(orders.buyerId, user.id), kept.length ? inArray(orders.listingId, kept.map((l) => l.id)) : undefined),
+    ));
     if (files.length) await tx.delete(uploads).where(inArray(uploads.name, files));
 
     if (kept.length) {
@@ -124,7 +129,7 @@ export async function deleteAccount(userId: number): Promise<DeletionResult> {
     }
     // A hyphen can't appear in a chosen handle, so this never takes someone's name.
     await tx.update(users).set({
-      email: null, phone: null, passwordHash: "deleted", name: "Deleted account", handle: `deleted-${user.id}`,
+      email: null, phone: null, whatsapp: null, passwordHash: "deleted", name: "Deleted account", handle: `deleted-${user.id}`,
       bio: "", avatarFile: null, links: [], role: "member", emailNotifications: false, founding: false,
       emailVerifiedAt: null, deletedAt: new Date(),
     }).where(eq(users.id, user.id));

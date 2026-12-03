@@ -37,6 +37,8 @@ export const users = pgTable("users", {
   email: text("email").unique(),
   /** Mobile number in E.164 form (+919876543210), confirmed with a texted code. Null if they never added one. */
   phone: text("phone").unique(),
+  /** WhatsApp number (E.164) for enquiries about their listings, if they added one. Separate from the login phone, and not checked with a code. */
+  whatsapp: text("whatsapp"),
   passwordHash: text("password_hash").notNull(),
   name: text("name").notNull(),
   handle: text("handle").notNull().unique(),
@@ -189,7 +191,9 @@ export const orders = pgTable(
     // Buyers pay sellers directly, so we can't see the money. An order is "pending"
     // from the buyer saying they've paid until the seller marks it "paid" or
     // "declined". Free listings are "paid" at once; seeded demo listings are "demo".
-    status: text("status", { enum: ["demo", "pending", "paid", "declined", "refunded"] }).notNull(),
+    // "requested" means the buyer enquired on WhatsApp and hasn't said they've paid.
+    // It holds nothing: the listing stays editable and open to everyone else.
+    status: text("status", { enum: ["demo", "requested", "pending","paid", "declined", "refunded"] }).notNull(),
     // What the buyer gave the seller to find the payment, such as a transaction ID.
     paymentReference: text("payment_reference").notNull().default(""),
     createdAt: createdAt(),

@@ -1,9 +1,10 @@
 import "server-only";
-import { and, asc, avg, count, desc, eq, gt, ilike, inArray, isNotNull, isNull, lte, or, sql, sum } from "drizzle-orm";
+import { and, asc, avg, count, desc, eq, gt, ilike, inArray, isNotNull, isNull, lte, ne, or, sql, sum } from "drizzle-orm";
 import { isCategory } from "./categories";
 import { PRODUCTS } from "./product-types";
 import type { Sort } from "./sorts";
 import { hideDemo } from "./demo";
+import { isCompanyOwner } from "./merch";
 import { db, schema } from "./db";
 import { TIER_INFO, type Tier } from "./scoring";
 
@@ -141,12 +142,19 @@ export async function usedCategories(page: "explore" | "marketplace" | "journal"
 
 export async function getListing(slug: string) {
   const [row] = await db
-    .select({ listing: listings, creator: { id: users.id, name: users.name, handle: users.handle, bio: users.bio } })
+    .select({ listing: listings, creator: { id: users.id, name: users.name, handle: users.handle, bio: users.bio, onWhatsapp: sql<boolean>`${users.whatsapp} is not null` } })
     .from(listings)
     .innerJoin(users, eq(listings.creatorId, users.id))
     .where(hideDemo() ? and(eq(listings.slug, slug), eq(listings.isDemo, false)) : eq(listings.slug, slug))
     .limit(1);
   return row ?? null;
+}
+
+/** Whether this seller can publish paid work without a payment link: the company, or anyone with a WhatsApp number for enquiries. */
+export async function sellsByEnquiry(user: { id: number }) {
+  if (isCompanyOwner(user)) return true;
+  const [row] = await db.select({ whatsapp: users.whatsapp }).from(users).where(eq(users.id, user.id)).limit(1);
+  return Boolean(row?.whatsapp);
 }
 
 export async function getOrderStatus(listingId: number, userId: number) {
@@ -335,9 +343,13 @@ export async function getDashboard(userId: number) {
     .where(and(eq(listings.creatorId, userId), inArray(orders.status, COMPLETED_ORDERS)))
     .groupBy(orders.currency);
 
-  const waiting = await db
+  // Payments to check, and WhatsApp requests not paid for yet.
+  const open = await db
     .select({
       id: orders.id,
+      status: orders.status,
+      listingId: orders.listingId,
+      buyerId: orders.buyerId,
       amountCents: orders.amountCents,
       currency: orders.currency,
       reference: orders.paymentReference,
@@ -350,7 +362,7 @@ export async function getDashboard(userId: number) {
     .from(orders)
     .innerJoin(listings, eq(orders.listingId, listings.id))
     .innerJoin(users, eq(orders.buyerId, users.id))
-    .where(and(eq(listings.creatorId, userId), eq(orders.status, "pending")))
+    .where(and(eq(listings.creatorId, userId), inArray(orders.status, ["pending", "requested"])))
     .orderBy(asc(orders.createdAt));
 
   const purchases = await db
@@ -366,7 +378,8 @@ export async function getDashboard(userId: number) {
     .from(orders)
     .innerJoin(listings, eq(orders.listingId, listings.id))
     .innerJoin(users, eq(listings.creatorId, users.id))
-    .where(eq(orders.buyerId, userId))
+    // A request that was never paid for goes once its listing is off the market.
+    .where(and(eq(orders.buyerId, userId), or(ne(orders.status, "requested"), eq(listings.status, "published"))))
     .orderBy(desc(orders.createdAt));
 
   return {
@@ -375,7 +388,8 @@ export async function getDashboard(userId: number) {
       count: revenue.reduce((n, r) => n + r.n, 0),
       totals: revenue.map((r) => ({ currency: r.currency, cents: Number(r.total ?? 0) })).sort((a, b) => b.cents - a.cents),
     },
-    waiting,
+    waiting: open.filter((o) => o.status === "pending"),
+    requests: open.filter((o) => o.status === "requested"),
     purchases,
   };
 }

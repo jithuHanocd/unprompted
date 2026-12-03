@@ -63,7 +63,7 @@ export default function PrivacyPage() {
               {" "}{SITE.name}, so we can improve it. It records the pages you visit, and, if you&apos;re logged in, key
               actions linked to your account number, handle and name, such as signing up, posting, listing, buying and
               messaging (never what your messages say). It may also record how you move around a page (session replays),
-              with everything you type hidden; we don&apos;t record chat, your dashboard or sign-in pages. It uses a
+              with everything you type hidden; we don&apos;t record chat, your cart, your dashboard or sign-in pages. It uses a
               first-party cookie. We never send PostHog your email address or phone number, and when you delete your
               account we remove your name and handle from it.
             </li>
@@ -180,7 +180,7 @@ export default function PrivacyPage() {
         <p>
           We keep your data while your account is open. You can delete your account at any time at the bottom of{" "}
           <Link href="/dashboard/profile#delete-account" className="link text-ink">Edit profile</Link>. It happens at once: your
-          profile, email address, phone and WhatsApp numbers, unpaid order requests, posts, unsold listings, comments, appreciations, follows, chat messages,
+          profile, email address, phone and WhatsApp numbers, cart, unpaid order requests, posts, unsold listings, comments, appreciations, follows, chat messages,
           questions, reports, drafts and uploaded files are deleted.
         </p>
         <p>

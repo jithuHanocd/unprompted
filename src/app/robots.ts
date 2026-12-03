@@ -3,7 +3,7 @@ import { AI_TRAINING_CRAWLERS, CREATOR_WORK_PATHS } from "@/lib/ai-crawlers";
 import { siteUrl } from "@/lib/format";
 
 // Pages with nothing for a search engine: account, posting and log-in pages.
-const PRIVATE = ["/admin", "/dashboard", "/sell", "/journal/new", "/login", "/signup", "/forgot-password", "/reset-password", "/start", "/chat", "/email-confirmed"];
+const PRIVATE = ["/admin", "/cart", "/dashboard", "/sell", "/journal/new", "/login", "/signup", "/forgot-password", "/reset-password", "/start", "/chat", "/email-confirmed"];
 
 export default function robots(): MetadataRoute.Robots {
   return {

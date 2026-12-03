@@ -8,7 +8,7 @@ export const posthogKey = key && /^phc_[A-Za-z0-9]+$/.test(key) ? key : undefine
 export const posthogHost = (process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim() || "https://us.i.posthog.com").replace(/\/+$/, "");
 
 /** Pages with private text (messages, orders, addresses, admin, sign-in): never recorded in session replays. */
-const privatePrefixes = ["/chat", "/dashboard", "/admin", "/login", "/signup", "/forgot-password", "/reset-password"];
+const privatePrefixes = ["/chat", "/cart", "/dashboard", "/admin", "/login", "/signup", "/forgot-password", "/reset-password"];
 
 export function isPrivatePage(pathname: string) {
   return privatePrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));

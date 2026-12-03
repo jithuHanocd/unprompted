@@ -178,6 +178,49 @@ export const listings = pgTable(
   (t) => [index("listings_status_idx").on(t.status, t.createdAt), index("listings_creator_idx").on(t.creatorId)],
 ).enableRLS();
 
+/**
+ * What a buyer is putting together from one seller, paid for in one go. The seller's
+ * money goes straight to them, so each seller needs their own cart. It is open until the
+ * buyer says they've paid, and its ID makes the order number for that payment (cartCode).
+ * A cart keeps its items once placed, so a declined payment can open it again.
+ */
+export const carts = pgTable(
+  "carts",
+  {
+    id: id(),
+    buyerId: integer("buyer_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    sellerId: integer("seller_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    placedAt: timestamp("placed_at", { withTimezone: true }),
+    /** When the seller last turned its payment down. It is open again, but by itself: new items go in a new cart. */
+    declinedAt: timestamp("declined_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("carts_open_idx").on(t.buyerId, t.sellerId).where(sql`${t.placedAt} is null and ${t.declinedAt} is null`),
+    index("carts_buyer_idx").on(t.buyerId),
+    index("carts_seller_idx").on(t.sellerId),
+  ],
+).enableRLS();
+
+export const cartItems = pgTable(
+  "cart_items",
+  {
+    cartId: integer("cart_id")
+      .notNull()
+      .references(() => carts.id, { onDelete: "cascade" }),
+    listingId: integer("listing_id")
+      .notNull()
+      .references(() => listings.id, { onDelete: "cascade" }),
+    quantity: integer("quantity").notNull().default(1),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.cartId, t.listingId] }), index("cart_items_listing_idx").on(t.listingId)],
+).enableRLS();
+
 export const orders = pgTable(
   "orders",
   {
@@ -212,9 +255,16 @@ export const orders = pgTable(
     quantity: integer("quantity").notNull().default(1),
     // Who and where to deliver to, for the seller only. Empty for a pickup, or once it's delivered or declined.
     deliveryAddress: text("delivery_address").notNull().default(""),
+    // The cart it was paid for in. Its orders share one payment, so the seller confirms and ships them together.
+    // Null for an order placed by itself.
+    cartId: integer("cart_id").references(() => carts.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("orders_listing_buyer_seq_idx").on(t.listingId, t.buyerId, t.seq),index("orders_buyer_idx").on(t.buyerId)],
+  (t) => [
+    uniqueIndex("orders_listing_buyer_seq_idx").on(t.listingId, t.buyerId, t.seq),
+    index("orders_buyer_idx").on(t.buyerId),
+    index("orders_cart_idx").on(t.cartId),
+  ],
 ).enableRLS();
 
 // Checkouts through a payment gateway (Cashfree), for listings where the money

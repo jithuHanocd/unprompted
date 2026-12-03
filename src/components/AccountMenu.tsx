@@ -79,6 +79,9 @@ export function AccountMenu({
           <Link href="/chat" className={ITEM} onClick={close}>
             Chat
           </Link>
+          <Link href="/cart" className={ITEM} onClick={close}>
+            Cart
+          </Link>
           <Link href="/ai-writing-check" className={`${ITEM} xl:hidden`} onClick={close}>
             AI Checker
           </Link>

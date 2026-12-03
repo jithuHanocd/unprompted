@@ -34,7 +34,10 @@ import { db, schema, closeDb } from "@/lib/db";
 import { openWorkDraft, saveWorkDraft } from "@/app/actions/drafts";
 import { createPost, updatePost } from "@/app/actions/posts";
 import { buyListing, claimPayment, createListing, enquireOnWhatsapp, markDelivered, reviewOrder, shipOrder, updateListing, updateStock, withdrawListing } from "@/app/actions/listings";
+import { addToCart, placeCart, setCartQuantity } from "@/app/actions/cart";
 import { reviewProcessEvidence } from "@/app/actions/admin";
+import { cartCount, getCarts, getPlacedCart, inCart } from "@/lib/cart";
+import { cartSignature } from "@/lib/direct-orders";
 import { getCreator, getDashboard, getMerchOrders, getMerchSales, getOrderStatus, getStock, getTrackedOrders, salesCount, searchListings } from "@/lib/data";
 import { deleteAccount, soldListingCount } from "@/lib/account-deletion";
 import { deleteMyAccount } from "@/app/actions/account";
@@ -478,6 +481,132 @@ describe.skipIf(!configured)("publishing against isolated PostgreSQL", () => {
     session.id = other;
     await expect(buyListing(postcard.slug)).rejects.toThrow(/REDIRECT:\/listing\/[^?]+$/);
     expect(await getOrderStatus(postcard.id, other)).toBeNull();
+  });
+
+  it("pays for a cart once per seller, and keeps its orders together", async () => {
+    const send = (fields: Record<string, string>) => { const fd = new FormData(); for (const [k, v] of Object.entries(fields)) fd.set(k, v); return fd; };
+    const publish = async (fields: Record<string, string>, seller = creator) => {
+      const fd = form("listing"); for (const [k, v] of Object.entries({ price: "500", paymentUrl: "maker@okhdfc", ...fields })) fd.set(k, v);
+      session.id = seller;
+      await expect(createListing(null, fd)).rejects.toThrow("REDIRECT:");
+      return (await db.select().from(schema.listings).where(eq(schema.listings.title, fields.title)))[0];
+    };
+    const [buyer, stranger] = await db.insert(schema.users).values(["cart_buyer", "cart_stranger"].map((handle) => ({ handle, name: handle, email: `${handle}@publishing.test`, passwordHash: "test-only" }))).returning();
+    const cup = await publish({ title: "Cart cup", category: "homeware", stock: "3" });
+    const bowl = await publish({ title: "Cart bowl", category: "homeware", price: "900", paymentUrl: "maker2@okhdfc" });
+    const essay = await publish({ title: "Cart essay", price: "100" });
+    const elsewhere = await publish({ title: "Another seller's jug", category: "homeware" }, other);
+    const single = await publish({ title: "Exclusive print", license: "exclusive" });
+    const linked = await publish({ title: "Fixed link bowl", category: "homeware", paymentUrl: "https://rzp.io/l/bowl" });
+    const add = (slug: string, n: number) => addToCart(null, send({ slug, quantity: String(n) }));
+    const orders = (cartId: number) => db.select().from(schema.orders).where(eq(schema.orders.cartId, cartId)).orderBy(schema.orders.listingId);
+    const place = async (cart: Awaited<ReturnType<typeof getCarts>>[number], fields: Record<string, string> = {}) =>
+      placeCart(null, send({ cartId: String(cart.id), seen: cartSignature(cart.lines.filter((l) => !l.problem)), reference: "UTR500", deliveryName: "Asha", deliveryPhone: "+91 00000 00000", deliveryAddress: "1 Test Street\nPune 411001", ...fields }));
+
+    // Sellers can't buy their own, and some things are only bought by themselves.
+    session.id = creator;
+    expect(await add(cup.slug, 1)).not.toHaveProperty("ok");
+    session.id = buyer.id;
+    for (const [slug, n] of [[single.slug, 1], [linked.slug, 1], [cup.slug, 4], [cup.slug, 0], ["missing", 1]] as const) expect(await add(slug, n)).not.toHaveProperty("ok");
+    for (const [slug, n] of [[cup.slug, 1], [cup.slug, 2], [bowl.slug, 1], [essay.slug, 5], [elsewhere.slug, 1]] as const) expect(await add(slug, n)).toHaveProperty("ok", true);
+    expect(await cartCount(buyer.id)).toBe(4);
+    expect(await inCart(cup.id, buyer.id)).toBe(2);
+    // A cart holds nothing for anyone.
+    expect((await getStock(cup.id)).left).toBe(3);
+
+    const mine = async () => (await getCarts(buyer.id)).find((c) => c.sellerHandle === "publishing_creator")!;
+    let cart = await mine();
+    expect(cart.lines.map((l) => [l.listingId, l.quantity])).toEqual([[cup.id, 2], [bowl.id, 1], [essay.id, 1]]);
+    expect(cart.payTo).toBe(essay.paymentUrl);
+    expect(await getCarts(buyer.id)).toHaveLength(2);
+
+    // Nobody else can touch it.
+    session.id = stranger.id;
+    await setCartQuantity(cart.id, cup.id, 0);
+    expect(await place(cart)).toHaveProperty("message");
+    expect(await getPlacedCart(cart.id, stranger.id)).toEqual([]);
+    session.id = buyer.id;
+    expect((await mine()).lines).toHaveLength(3);
+
+    // What's paid for has to be what was shown: a price change or a sell-out stops it, and nothing is half saved.
+    await db.update(schema.listings).set({ priceCents: 95000 }).where(eq(schema.listings.id, bowl.id));
+    expect(await place(cart)).toMatchObject({ message: expect.stringContaining("changed") });
+    await db.update(schema.listings).set({ priceCents: 90000 }).where(eq(schema.listings.id, bowl.id));
+    expect(await place(cart, { deliveryAddress: "" })).toMatchObject({ message: expect.stringContaining("address") });
+    expect(await orders(cart.id)).toHaveLength(0);
+
+    // Sent twice at once, it's placed once.
+    const both = await Promise.allSettled([place(cart), place(cart)]);
+    expect(both.filter((r) => r.status === "rejected" && String(r.reason).includes(`REDIRECT:/cart?placed=${cart.id}`))).toHaveLength(1);
+    expect(await orders(cart.id)).toMatchObject([
+      { listingId: cup.id, quantity: 2, amountCents: 100000, status: "pending", paymentReference: "UTR500", deliveryAddress: expect.stringContaining("Pune") },
+      { listingId: bowl.id, quantity: 1, amountCents: 90000, status: "pending" },
+      { listingId: essay.id, quantity: 1, amountCents: 10000, status: "pending", deliveryAddress: "" },
+    ]);
+    expect(await cartCount(buyer.id)).toBe(1);
+    expect((await getStock(cup.id)).left).toBe(1);
+    expect(await getPlacedCart(cart.id, buyer.id)).toHaveLength(3);
+    expect(await add(cup.slug, 1)).not.toHaveProperty("ok");
+
+    // Only its seller decides, for everything at once. Declined, it comes back with the same number and no address.
+    const [first] = await orders(cart.id);
+    session.id = other;
+    await reviewOrder(send({ id: String(first.id), decision: "paid" }));
+    expect((await orders(cart.id)).every((o) => o.status === "pending")).toBe(true);
+    session.id = creator;
+    expect((await getDashboard(creator)).waiting.filter((o) => o.cartId === cart.id)).toHaveLength(3);
+    await reviewOrder(send({ id: String(first.id), decision: "declined" }));
+    expect((await orders(cart.id)).every((o) => o.status === "declined" && !o.deliveryAddress)).toBe(true);
+    expect((await getStock(cup.id)).left).toBe(3);
+    session.id = buyer.id;
+    const back = await mine();
+    expect(back).toMatchObject({ id: cart.id, declined: true });
+    cart = back;
+
+    // Changing it from the product page changes it there, and something new starts a cart of its own.
+    const plate = await publish({ title: "Cart plate", category: "homeware" });
+    session.id = buyer.id;
+    expect(await add(cup.slug, 3)).toHaveProperty("ok", true);
+    expect(await add(plate.slug, 1)).toHaveProperty("ok", true);
+    const open = (await getCarts(buyer.id)).filter((c) => c.sellerHandle === "publishing_creator");
+    expect(open.map((c) => [c.declined, c.lines.length])).toEqual([[false, 1], [true, 3]]);
+    cart = open[1];
+    expect(cart.lines[0].quantity).toBe(3);
+
+    // Someone else buys two, so the cart shows what is left and the old total isn't accepted.
+    await db.insert(schema.orders).values({ listingId: cup.id, buyerId: stranger.id, quantity: 2, amountCents: 100000, currency: "INR", status: "paid" });
+    expect(await place(cart)).toMatchObject({ message: expect.stringContaining("changed") });
+    cart = (await getCarts(buyer.id)).find((c) => c.id === cart.id)!;
+    expect(cart.lines[0]).toMatchObject({ wanted: 3, quantity: 1, max: 1, problem: null });
+    await expect(place(cart, { reference: "UTR501" })).rejects.toThrow("REDIRECT:");
+
+    session.id = creator;
+    await reviewOrder(send({ id: String(first.id), decision: "paid" }));
+    expect((await orders(cart.id)).every((o) => o.status === "paid" && o.paymentReference === "UTR501")).toBe(true);
+
+    // One parcel for what needs delivering. The buyer says what arrived, one thing at a time.
+    expect(await shipOrder(null, send({ id: String(first.id), courier: "dtdc", trackingNumber: "AB12345" }))).toHaveProperty("ok", true);
+    expect((await orders(cart.id)).map((o) => o.trackingNumber)).toEqual(["AB12345", "AB12345", ""]);
+    session.id = buyer.id;
+    await markDelivered(send({ id: String(first.id) }));
+    expect((await orders(cart.id)).map((o) => Boolean(o.deliveredAt))).toEqual([true, false, false]);
+    session.id = creator;
+    const left = (await getDashboard(creator)).deliveries.filter((o) => o.cartId === cart.id);
+    expect(left).toMatchObject([{ listingId: bowl.id, deliveryAddress: expect.stringContaining("Pune") }]);
+    await markDelivered(send({ id: String(left[0].id) }));
+    expect((await orders(cart.id)).map((o) => [Boolean(o.deliveredAt), o.deliveryAddress])).toEqual([[true, ""], [true, ""], [false, ""]]);
+
+    // A download is bought once. Paying for something by itself takes it out of the cart.
+    session.id = buyer.id;
+    expect(await add(essay.slug, 1)).toMatchObject({ message: "You already have this." });
+    await expect(claimPayment(null, send({ slug: plate.slug, seq: "1", pickup: "on", reference: "UTR502" }))).rejects.toThrow("REDIRECT:");
+    expect(await inCart(plate.id, buyer.id)).toBe(0);
+
+    // Leaving takes unpaid carts along, and keeps the sales.
+    expect(await cartCount(buyer.id)).toBe(1);
+    expect(await deleteAccount(buyer.id)).toMatchObject({ outcome: "emptied" });
+    expect(await cartCount(buyer.id)).toBe(0);
+    expect(await orders(cart.id)).toHaveLength(3);
   });
 
   it("restores product photos from a draft and applies a new cover and mixed photo order on edit", async () => {

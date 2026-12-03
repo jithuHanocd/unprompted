@@ -8,8 +8,8 @@ test("scrubUrl drops tokens and keeps campaign tags", () => {
   expect(scrubUrl(null)).toBe(null);
 });
 
-test("isPrivatePage covers chat, dashboard, admin and sign-in pages only", () => {
-  for (const path of ["/chat", "/chat/someone", "/dashboard", "/dashboard/profile", "/admin/merch", "/login", "/signup", "/reset-password"]) {
+test("isPrivatePage covers chat, cart, dashboard, admin and sign-in pages only", () => {
+  for (const path of ["/chat", "/chat/someone", "/cart", "/dashboard", "/dashboard/profile", "/admin/merch", "/login", "/signup", "/reset-password"]) {
     expect(isPrivatePage(path)).toBe(true);
   }
   for (const path of ["/", "/explore", "/u/chatty", "/journal/admin-tips", "/listing/dashboard-art"]) {

@@ -93,7 +93,7 @@ export async function settleCashfreeOrder(orderId: string, options: { revalidate
       .onConflictDoUpdate({
         target: [schema.orders.listingId, schema.orders.buyerId, schema.orders.seq],
         // One item, whatever an earlier WhatsApp request or payment claim asked for.
-        set: { status: "paid", amountCents: locked.amountCents, currency: locked.currency, paymentReference: orderId, quantity: 1, deliveryAddress: "", createdAt: new Date() },
+        set: { status: "paid", amountCents: locked.amountCents, currency: locked.currency, paymentReference: orderId, quantity: 1, deliveryAddress: "", cartId: null, createdAt: new Date() },
         // A buyer who already owns it has paid twice.
         setWhere: ne(schema.orders.status, "paid"),
       })

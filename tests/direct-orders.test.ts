@@ -1,8 +1,34 @@
-import { expect, it } from "vitest";
-import { orderCode, parseDelivery, parseQuantity, parseStock } from "@/lib/direct-orders";
+import { describe, expect, it } from "vitest";
+import { cartSignature, codeOf, groupByCart, orderCode, parseDelivery, parseQuantity, parseStock, titlesLabel } from "@/lib/direct-orders";
 import { takesAnyAmount } from "@/lib/payment-link";
 
 const fields = (values: Record<string, string>) => { const fd = new FormData(); for (const [k, v] of Object.entries(values)) fd.set(k, v); return fd; };
+
+describe("carts", () => {
+  const order = { listingId: 5, buyerId: 9, seq: 2 };
+  it("gives everything in a cart the cart's order number", () => {
+    expect(codeOf({ ...order, cartId: null })).toBe("UNP-5-9-2");
+    expect(codeOf({ ...order, cartId: 12 })).toBe("UNP-C12");
+  });
+
+  it("notices when an item, quantity or price isn't what the buyer saw, but not their order", () => {
+    const mug = { listingId: 1, quantity: 2, priceCents: 500 };
+    const bowl = { listingId: 2, quantity: 1, priceCents: 900 };
+    const seen = cartSignature([mug, bowl]);
+    expect(cartSignature([bowl, mug])).toBe(seen);
+    for (const changed of [[mug], [{ ...mug, quantity: 1 }, bowl], [mug, { ...bowl, priceCents: 901 }]]) expect(cartSignature(changed)).not.toBe(seen);
+  });
+
+  it("keeps a cart's orders together and others apart", () => {
+    const rows = [{ id: 1, cartId: 7 }, { id: 7, cartId: null }, { id: 2, cartId: 7 }, { id: 3, cartId: null }];
+    expect(groupByCart(rows).map((g) => g.map((o) => o.id))).toEqual([[1, 2], [7], [3]]);
+  });
+
+  it("names a few things shortly", () => {
+    expect(titlesLabel(["Mug"])).toBe('"Mug"');
+    expect(titlesLabel(["Mug", "Bowl", "Vase"])).toBe('"Mug" and 2 more');
+  });
+});
 
 it("numbers repeat orders without changing first orders' numbers", () => {
   expect(orderCode(77, 59)).toBe("UNP-77-59");

@@ -204,6 +204,13 @@
       "when": 1796280046335,
       "tag": "0028_listing_stock",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796310181255,
+      "tag": "0029_carts",
+      "breakpoints": true
     }
   ]
 }

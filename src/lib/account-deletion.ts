@@ -1,11 +1,11 @@
 import "server-only";
-import { and, eq, inArray, notInArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { db, schema } from "./db";
 import { isCompanyOwner } from "./merch";
 import type { Transaction } from "./publishing";
 
 const {
-  users, listings, posts, orders, payments, postComments, postAppreciations, follows, directMessages,
+  users, listings, posts, orders, carts, payments, postComments, postAppreciations, follows, directMessages,
   directMessageReactions, inquiries, flags, workDrafts, sessions, passwordResets, emailVerifications, phoneCodes, uploads,
 } = schema;
 
@@ -105,6 +105,8 @@ export async function deleteAccount(userId: number): Promise<DeletionResult> {
       eq(orders.status, "requested"),
       or(eq(orders.buyerId, user.id), kept.length ? inArray(orders.listingId, kept.map((l) => l.id)) : undefined),
     ));
+    // Carts not paid for yet, theirs and those of people buying from them.
+    await tx.delete(carts).where(and(isNull(carts.placedAt), or(eq(carts.buyerId, user.id), eq(carts.sellerId, user.id))));
     // A tracking number can lead to the buyer's address. The sale itself stays on record.
     await tx.update(orders).set({ courier: "", trackingNumber: "", deliveryAddress: "" }).where(eq(orders.buyerId, user.id));
     // Nor does a seller who has left still need their buyers' addresses.

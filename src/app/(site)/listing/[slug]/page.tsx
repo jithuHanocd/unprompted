@@ -18,6 +18,7 @@ import { PaymentLinkForm, StockForm } from "@/components/PaymentForms";
 import { CashfreeCheckout } from "@/components/CashfreeCheckout";
 import { fulfillmentVariants, shipsThroughQikink } from "@/lib/qikink";
 import { reportError } from "@/lib/report-error";
+import { fitsCart, inCart } from "@/lib/cart";
 import { recheckOpenPayments, usesCashfree } from "@/lib/checkout";
 import { ScoreCard } from "@/components/Score";
 import { SegmentView } from "@/components/SegmentView";
@@ -28,7 +29,7 @@ import { categoryLabel, isCategory, LICENSES, licenseLabel } from "@/lib/categor
 import { ListingCard } from "@/components/ListingCard";
 import { getListing, getMerchOrders, getNextOrder, getOrderStatus, getStock, getTrackedOrders, hasPendingOrder, salesCount, searchListings, type MerchOrder } from "@/lib/data";
 import { formatDate, formatPrice, plural, siteUrl } from "@/lib/format";
-import { MAX_QUANTITY, orderCode } from "@/lib/direct-orders";
+import { codeOf, MAX_QUANTITY, orderCode } from "@/lib/direct-orders";
 import { OrderTimeline } from "@/components/OrderTimeline";
 import { DirectPayment } from "@/components/DirectPayment";
 import { WhatsappEnquiry } from "@/components/WhatsappEnquiry";
@@ -107,9 +108,10 @@ async function ListingView({ params, searchParams }: Props) {
   const tracked = user && !isOwner && physical ? await getTrackedOrders(listing.id, user.id) : [];
   const timelines = tracked.length > 0 && (
     <div className="space-y-4">
-      {tracked.map((order) => <OrderTimeline key={order.id} order={order} code={orderCode(listing.id, user!.id, order.seq)} sellerName={creator.name.split(" ")[0]} />)}
+      {tracked.map((order) => <OrderTimeline key={order.id} order={order} code={codeOf({ ...order, listingId: listing.id, buyerId: user!.id })} sellerName={creator.name.split(" ")[0]} />)}
     </div>
   );
+  const cartQuantity = user && !isOwner && fitsCart(listing) ? await inCart(listing.id, user.id) : null;
   const loginHref = user ? undefined : `/login?next=${encodeURIComponent(`/listing/${listing.slug}`)}`;
   const enquire = (merch: boolean) =>
     creator.onWhatsapp ? (
@@ -120,12 +122,14 @@ async function ListingView({ params, searchParams }: Props) {
   const directPayment = user && next && listing.paymentUrl && (
     <div className="space-y-4">
       {next.status === "declined" && (
-        <p className="rounded-lg bg-accent-soft px-4 py-3 text-sm text-ink">The seller couldn&apos;t confirm your last payment. If you did pay, check your reference and send it again.</p>
+        <p className="rounded-lg bg-accent-soft px-4 py-3 text-sm text-ink">
+          The seller couldn&apos;t confirm your last payment. If you did pay, check your reference and send it again{cartQuantity ? <> from <Link href="/cart" className="link">your cart</Link></> : null}.
+        </p>
       )}
       <DirectPayment
         slug={listing.slug} paymentUrl={listing.paymentUrl} priceCents={listing.priceCents} currency={listing.currency}
         sellerName={creator.name} buyerName={user.name} code={orderCode(listing.id, user.id, next.seq)} seq={next.seq}
-        physical={physical} max={max} onWhatsapp={creator.onWhatsapp} requested={next.status === "requested"}
+        physical={physical} max={max} onWhatsapp={creator.onWhatsapp} requested={next.status === "requested"} inCart={cartQuantity}
       />
     </div>
   );

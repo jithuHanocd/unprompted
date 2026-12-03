@@ -14,7 +14,7 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { requireUser } from "@/lib/auth";
 import { isCompanyOwner } from "@/lib/merch";
 import { getDashboard, getInquiries } from "@/lib/data";
-import { orderCode } from "@/lib/direct-orders";
+import { codeOf, groupByCart } from "@/lib/direct-orders";
 import { formatDate, formatMoney, formatPrice, formatShortDate } from "@/lib/format";
 import { getCreatorStats, getMyPosts, getRecentActivity } from "@/lib/journal";
 import { videoEmbed } from "@/lib/video";
@@ -129,14 +129,12 @@ async function Dashboard() {
           <h2 className="text-2xl font-normal">Orders waiting for you</h2>
           <p className="mt-1 text-sm text-ink-soft">Check the money arrived before you mark an order as paid. That unlocks the work for the buyer, and it can&apos;t be undone.</p>
           <ul className="mt-4 space-y-3">
-            {data.waiting.map((o) => (
+            {groupByCart(data.waiting).map(([o, ...more]) => (
               <li key={o.id} className="card flex flex-wrap items-center justify-between gap-4 p-4">
                 <div className="min-w-0">
-                  <Link href={`/listing/${o.slug}`} className="font-semibold hover:text-accent">
-                    {o.title}
-                  </Link>
+                  <OrderedItems items={[o, ...more]} />
                   <p className="text-sm text-ink-soft">
-                    {o.quantity > 1 && `${o.quantity} for `}{formatPrice(o.amountCents, o.currency)} from{" "}
+                    <OrderedTotal items={[o, ...more]} /> from{" "}
                     <Link href={`/u/${o.buyerHandle}`} className="link">
                       {o.buyerName}
                     </Link>{" "}
@@ -144,9 +142,9 @@ async function Dashboard() {
                   </p>
                   <p className="mt-1 break-words text-sm text-ink-soft">
                     Payment reference: <strong className="text-ink">{o.reference}</strong>
-                    {" · "}Order {orderCode(o.listingId, o.buyerId, o.seq)}
+                    {" · "}Order {codeOf(o)}
                   </p>
-                  {o.physical && <DeliverTo address={o.deliveryAddress} />}
+                  {[o, ...more].some((item) => item.physical) && <DeliverTo address={addressOf([o, ...more])} />}
                 </div>
                 <form action={reviewOrder} className="flex items-center gap-3">
                   <input type="hidden" name="id" value={o.id} />
@@ -184,7 +182,7 @@ async function Dashboard() {
                     · {formatDate(o.createdAt)}
                   </p>
                   <p className="mt-1 text-sm text-ink-soft">
-                    Order <strong className="text-ink">{orderCode(o.listingId, o.buyerId, o.seq)}</strong>
+                    Order <strong className="text-ink">{codeOf(o)}</strong>
                   </p>
                 </div>
                 <form action={reviewOrder} className="flex items-center gap-3">
@@ -209,23 +207,21 @@ async function Dashboard() {
             Buyers follow these steps on the product page, and get an email when you ship. Handing it over in person? Skip shipping and open Delivered.
           </p>
           <ul className="mt-4 space-y-3">
-            {data.deliveries.map((o) => (
+            {groupByCart(data.deliveries).map(([o, ...more]) => (
               <li key={o.id} className="card space-y-4 p-4">
                 <div className="min-w-0">
-                  <Link href={`/listing/${o.slug}`} className="font-semibold hover:text-accent">
-                    {o.title}
-                  </Link>
+                  <OrderedItems items={[o, ...more]} />
                   <p className="text-sm text-ink-soft">
-                    {o.quantity > 1 && `${o.quantity} for `}{formatPrice(o.amountCents, o.currency)} from{" "}
+                    <OrderedTotal items={[o, ...more]} /> from{" "}
                     <Link href={`/u/${o.buyerHandle}`} className="link">
                       {o.buyerName}
                     </Link>{" "}
-                    · Order {orderCode(o.listingId, o.buyerId, o.seq)}
+                    · Order {codeOf(o)}
                   </p>
                   <p className={`mt-1 text-sm font-semibold ${o.shippedAt ? "text-human" : "text-assist"}`}>
                     {o.shippedAt ? `Shipped ${formatDate(o.shippedAt)}` : "Paid, not shipped yet"}
                   </p>
-                  <DeliverTo address={o.deliveryAddress} />
+                  <DeliverTo address={addressOf([o, ...more])} />
                 </div>
                 <ShipOrderForm id={o.id} shipped={Boolean(o.shippedAt)} courier={o.courier} trackingNumber={o.trackingNumber} />
                 {/* Can't be undone, so it takes two taps. */}
@@ -423,6 +419,40 @@ async function Dashboard() {
       </section>
     </>
   );
+}
+
+type Ordered = { id: number; slug: string; title: string; quantity: number; amountCents: number; currency: string; deliveryAddress: string };
+
+/** What was ordered, one line each when it came from a cart. */
+function OrderedItems({ items }: { items: Ordered[] }) {
+  return (
+    <ul className="space-y-1">
+      {items.map((item) => (
+        <li key={item.id}>
+          <Link href={`/listing/${item.slug}`} className="font-semibold hover:text-accent">
+            {items.length > 1 && item.quantity > 1 && `${item.quantity} × `}{item.title}
+          </Link>
+          {items.length > 1 && <span className="ml-2 text-sm text-muted">{formatPrice(item.amountCents, item.currency)}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** One payment covers the lot, so the seller looks for this amount. */
+function OrderedTotal({ items }: { items: Ordered[] }) {
+  return (
+    <>
+      {items.length === 1 && items[0].quantity > 1 && `${items[0].quantity} for `}
+      {formatPrice(items.reduce((n, item) => n + item.amountCents, 0), items[0].currency)}
+      {items.length > 1 && " in all"}
+    </>
+  );
+}
+
+/** A cart goes to one address, kept on each thing in it that needs delivering. */
+function addressOf(items: Ordered[]) {
+  return items.find((item) => item.deliveryAddress)?.deliveryAddress ?? "";
 }
 
 // The address is only ever shown here: the dashboard is never in session replays.

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { getCurrentUser } from "@/lib/auth";
+import { cartCount } from "@/lib/cart";
 import { isCreator } from "@/lib/data";
 import { AccountMenu } from "./AccountMenu";
 import { devAccountsEnabled } from "@/lib/dev-accounts";
@@ -67,7 +68,7 @@ async function UserMenu() {
 
   // People here to explore don't see posting tools until they've shared something.
   // The account menu keeps a way in for when they do.
-  const creator = await isCreator(user.id);
+  const [creator, inCart] = await Promise.all([isCreator(user.id), cartCount(user.id)]);
 
   return (
     <div className="flex items-center gap-3.5 whitespace-nowrap sm:gap-6">
@@ -92,6 +93,17 @@ async function UserMenu() {
             </Link>
           </HideOnPath>
         </>
+      )}
+      {/* Only once there's something in it. An empty cart is in the account menu. */}
+      {inCart > 0 && (
+        <Link href="/cart" aria-label={`Cart, ${inCart} ${inCart === 1 ? "thing" : "things"}`} className="relative -m-1.5 p-1.5 hover:opacity-60">
+          <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M2.5 4h2.8l2.4 11.2h10.6L20.5 7.5H6" />
+            <circle cx="9" cy="19.2" r="1.3" />
+            <circle cx="17" cy="19.2" r="1.3" />
+          </svg>
+          <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-ink px-1 text-[11px] font-bold leading-none text-paper tabular-nums">{inCart}</span>
+        </Link>
       )}
       <AccountMenu name={user.name} handle={user.handle} avatarFile={user.avatarFile} isAdmin={user.role === "admin"} creator={creator} devAccounts={await devAccountsEnabled()} />
     </div>

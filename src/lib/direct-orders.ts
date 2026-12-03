@@ -9,6 +9,39 @@ export function orderCode(listingId: number, buyerId: number, seq = 1) {
   return `UNP-${listingId}-${buyerId}${seq > 1 ? `-${seq}` : ""}`;
 }
 
+/** The order number for a cart, whose items are paid for together. */
+export function cartCode(cartId: number) {
+  return `UNP-C${cartId}`;
+}
+
+/** The number on an order: its cart's, if it was paid for in one. */
+export function codeOf(order: { listingId: number; buyerId: number; seq: number; cartId: number | null }) {
+  return order.cartId ? cartCode(order.cartId) : orderCode(order.listingId, order.buyerId, order.seq);
+}
+
+/**
+ * What the buyer saw when they paid for a cart. The server compares it with the cart as it
+ * is then, so nobody's payment is recorded against items or prices they weren't shown.
+ */
+export function cartSignature(items: { listingId: number; quantity: number; priceCents: number }[]) {
+  return items.map((i) => `${i.listingId}x${i.quantity}@${i.priceCents}`).sort().join(",");
+}
+
+/** Orders that were paid for in one cart together, and the rest by themselves, in the order given. */
+export function groupByCart<T extends { id: number; cartId: number | null }>(orders: T[]): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const order of orders) {
+    const key = order.cartId ? `cart ${order.cartId}` : `order ${order.id}`;
+    groups.set(key, [...(groups.get(key) ?? []), order]);
+  }
+  return [...groups.values()];
+}
+
+/** "Mug", or "Mug" and 2 more. */
+export function titlesLabel(titles: string[]) {
+  return `"${titles[0]}"${titles.length > 1 ? ` and ${titles.length - 1} more` : ""}`;
+}
+
 /** Opens a WhatsApp chat with this number (E.164) and the message already typed. */
 export function whatsappLink(phone: string, message: string) {
   return `https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(message)}`;

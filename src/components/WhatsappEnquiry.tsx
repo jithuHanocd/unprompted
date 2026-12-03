@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useActionState, useEffect, useState } from "react";
 import { enquireOnWhatsapp } from "@/app/actions/listings";
-import { QuantityField } from "./DirectPayment";
 import { keepFields } from "./keepFields";
+import { QuantityField } from "./QuantityField";
 
 /**
  * Saves an order request, then opens WhatsApp with the message typed out.

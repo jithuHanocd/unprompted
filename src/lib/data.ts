@@ -57,7 +57,7 @@ const STOCK_TAKEN = sql`(
 )::int`;
 
 /** How many are left to order, or null when the seller set no limit. */
-const STOCK_LEFT = sql<number | null>`case when "listings"."stock" is null then null else greatest("listings"."stock" - ${STOCK_TAKEN}, 0) end`;
+export const STOCK_LEFT = sql<number | null>`case when "listings"."stock" is null then null else greatest("listings"."stock" - ${STOCK_TAKEN}, 0) end`;
 
 const cardFields = {
   id: listings.id,
@@ -225,7 +225,7 @@ const SELLER_DELIVERS = sql<boolean>`not exists (select 1 from payments p where 
 export async function getTrackedOrders(listingId: number, buyerId: number) {
   return db
     .select({
-      id: orders.id, seq: orders.seq, quantity: orders.quantity, status: orders.status, amountCents: orders.amountCents, createdAt: orders.createdAt, paidAt: orders.paidAt,
+      id: orders.id, cartId: orders.cartId, seq: orders.seq, quantity: orders.quantity, status: orders.status, amountCents: orders.amountCents, createdAt: orders.createdAt, paidAt: orders.paidAt,
       shippedAt: orders.shippedAt, deliveredAt: orders.deliveredAt, courier: orders.courier, trackingNumber: orders.trackingNumber,
     })
     .from(orders)
@@ -411,6 +411,7 @@ export async function getDashboard(userId: number) {
   const open = await db
     .select({
       id: orders.id,
+      cartId: orders.cartId,
       status: orders.status,
       listingId: orders.listingId,
       buyerId: orders.buyerId,
@@ -437,6 +438,7 @@ export async function getDashboard(userId: number) {
   const deliveries = await db
     .select({
       id: orders.id,
+      cartId: orders.cartId,
       listingId: orders.listingId,
       buyerId: orders.buyerId,
       amountCents: orders.amountCents,

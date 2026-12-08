@@ -1,7 +1,9 @@
 # Making the Unprompters writing checker competitive
 
-Status: evaluation foundation added on 8 December 2026. No trained detector has
-been added, and no new accuracy claim is established by this change.
+Status: evaluation foundation and a reproducible historical HC3 pilot added on
+8 December 2026. No trained detector has been added. The pilot found 28.05% AI
+recall at about 1% observed human false positives; it does not establish accuracy
+on current models. See [the results and limitations](evaluations/HC3-PILOT.md).
 
 ## Current position
 
@@ -132,10 +134,12 @@ estimates. Exact normalized duplicate checks do not catch all near-duplicates.
 
 ## Handoff for the next device
 
-Finished: offline evaluation runner, validation of inputs and split separation,
-error/coverage metrics, regression tests and this implementation plan.
+Finished: offline evaluation runner, input and split validation, error/coverage
+metrics, a checksummed 6,000-answer HC3 corpus builder, baseline pilot results,
+regression tests and this implementation plan. The raw corpus is reproducible
+from pinned sources; only the manifest and aggregate report are stored in Git.
 
-Next: curate the licensed corpus and run the baseline. Then compare candidate
-engines under the same conditions. No API provider, paid plan, training job or
+Next: compare a trained candidate under the same conditions, check source
+overlap, and collect an independent current-model test set. No API provider, paid plan, training job or
 production deployment has been selected. The user has requested that work be
 saved on GitHub; use the pull request/branch containing this document to resume.

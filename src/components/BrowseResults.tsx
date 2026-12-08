@@ -6,7 +6,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ExploreView } from "@/components/ExploreView";
-import { FeedGrid } from "@/components/FeedGrid";
+import { ExploreGrid, FeedGrid } from "@/components/FeedGrid";
 import { JsonLd } from "@/components/JsonLd";
 import { ShowMore } from "@/components/ShowMore";
 import { getCurrentUser } from "@/lib/auth";
@@ -130,7 +130,7 @@ export async function ExploreResults({ searchParams, category }: { searchParams:
         </p>
       ) : items.length > 0 ? (
         <>
-          <FeedGrid items={items} reveal />
+          <ExploreGrid items={items} />
           {more && <ShowMore href={moreHref("explore", categories, params, shown)} />}
           <p className="mt-10 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-5 text-ink-soft">
             Looking to buy? Some creators sell their work.
